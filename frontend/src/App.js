@@ -245,56 +245,56 @@ function LandingSections() {
             <div className="wcag-item reveal">
               <div className="wcag-bullet" style={{ background: "#185FA5" }} />
               <div>
-                <h4>Image alternative text</h4>
+                <h3>Image alternative text</h3>
                 <p>Every non-decorative image needs an alt attribute. WCAG 1.1.1.</p>
               </div>
             </div>
             <div className="wcag-item reveal">
               <div className="wcag-bullet" style={{ background: "#A32D2D" }} />
               <div>
-                <h4>Color contrast</h4>
+                <h3>Color contrast</h3>
                 <p>Text must reach 4.5:1 contrast against its background (3:1 for large text). WCAG 1.4.3.</p>
               </div>
             </div>
             <div className="wcag-item reveal">
               <div className="wcag-bullet" style={{ background: "#BA7517" }} />
               <div>
-                <h4>Accessible names</h4>
+                <h3>Accessible names</h3>
                 <p>Links and buttons need text a screen reader can announce; tab order must stay logical. WCAG 2.4.4, 4.1.2, 2.1.1.</p>
               </div>
             </div>
             <div className="wcag-item reveal">
               <div className="wcag-bullet" style={{ background: "#3B6D11" }} />
               <div>
-                <h4>Touch target size</h4>
+                <h3>Touch target size</h3>
                 <p>Clickable elements must be at least 24x24 CSS pixels. WCAG 2.5.8.</p>
               </div>
             </div>
             <div className="wcag-item reveal">
               <div className="wcag-bullet" style={{ background: "#853f7f" }} />
               <div>
-                <h4>Zoom, timing and language</h4>
+                <h3>Zoom, timing and language</h3>
                 <p>Pages must allow zoom, avoid timed redirects and autoplay, and declare their language. WCAG 1.4.4, 2.2.1, 3.1.1.</p>
               </div>
             </div>
             <div className="wcag-item reveal">
               <div className="wcag-bullet" style={{ background: "#0e6b6b" }} />
               <div>
-                <h4>Reading level</h4>
+                <h3>Reading level</h3>
                 <p>Content should be understandable at a lower-secondary education level. WCAG 3.1.5.</p>
               </div>
             </div>
             <div className="wcag-item reveal">
               <div className="wcag-bullet" style={{ background: "#5a3a9e" }} />
               <div>
-                <h4>Form labels</h4>
+                <h3>Form labels</h3>
                 <p>Every input, select, and textarea needs a label. WCAG 3.3.2.</p>
               </div>
             </div>
             <div className="wcag-item reveal">
               <div className="wcag-bullet" style={{ background: "#8a5f0a" }} />
               <div>
-                <h4>Semantic structure</h4>
+                <h3>Semantic structure</h3>
                 <p>Pages must use correct heading hierarchy and landmark regions. WCAG 1.3.1.</p>
               </div>
             </div>
@@ -436,7 +436,7 @@ export default function App() {
       </nav>
 
       {!results ? (
-        <>
+        <main className="landing">
           <div className="hero">
             <div className="hero-eyebrow">
               <span className="eyebrow-dot" />
@@ -477,7 +477,7 @@ export default function App() {
 
           {error ? <div className="scan-error">{error}</div> : null}
 
-          <main>
+          <div className="status-area" aria-live="polite">
             {loading ? (
               <div className="loading-state show">
                 <div className="loading-dots">
@@ -499,7 +499,7 @@ export default function App() {
                     <circle cx="13" cy="17" r="1" fill="#18181660" />
                   </svg>
                 </div>
-                <h3>Paste a URL above to start scanning</h3>
+                <h2>Paste a URL above to start scanning</h2>
                 <p>
                   We check against WCAG 2.2 and score your site across
                   <br />
@@ -507,9 +507,9 @@ export default function App() {
                 </p>
               </div>
             )}
-          </main>
+          </div>
           <LandingSections />
-        </>
+        </main>
       ) : !showDetailedReport ? (
         <main className="results-main">
           <div className="results show">
