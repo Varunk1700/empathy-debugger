@@ -1,6 +1,18 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "app", "runtimeExecutable": "npm", "runtimeArgs": ["start"], "port": 3000, "env": { "BROWSER": "none" } }
+    {
+      "name": "app",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start",
+        "--prefix",
+        "frontend"
+      ],
+      "port": 3000,
+      "env": {
+        "BROWSER": "none"
+      }
+    }
   ]
 }
