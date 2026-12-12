@@ -1,45 +1,36 @@
 # Empathy Debugger
 
-Scan any public URL and see how accessible it is for **blind**, **motor-impaired**, and **dyslexic** users.
-It loads the page in a real (headless Chromium) browser, runs WCAG 2.2-based checks, simulates a screen reader,
-measures reading level, and gives you a scored report plus a downloadable fix guide.
+Scan any public URL and see how accessible it is for **blind / screen-reader**, **motor-impaired / keyboard**,
+and **dyslexic / low-vision** users.
+
+It loads the page in headless Chromium, runs the [axe-core](https://github.com/dequelabs/axe-core) rule engine
+against WCAG 2.2 A/AA, reads the browser's accessibility tree the way a screen reader would, measures reading level,
+and returns a scored report with the exact elements to fix. The report downloads as a printable HTML file.
 
 ## Stack
 
-- `frontend/` – React (Create React App)
-- `backend/` – FastAPI + Playwright (Chromium) + readability-lxml
+- React (Create React App) in `src/`
+- One Vercel Function, `api/audit.mjs`, using `puppeteer-core` + `@sparticuz/chromium` + `axe-core`
+- `server/` holds the audit (`audit.mjs`), scoring (`scoring.mjs`) and the public-URL guard (`ssrf.mjs`)
 
 ## Run locally
 
-Backend:
+Needs Node 24 and a local Chrome or Edge (auto-detected, or set `CHROME_PATH`).
 
 ```bash
-cd backend
-python -m venv venv && venv\Scripts\activate   # macOS/Linux: source venv/bin/activate
-pip install -r requirements.txt
-python -m playwright install chromium
-uvicorn main:app --reload --port 8000
-```
-
-Frontend:
-
-```bash
-cd frontend
 npm install
-npm start          # http://localhost:3000, talks to http://localhost:8000 by default
+npm run dev:api   # audit API on http://localhost:3001
+npm start         # app on http://localhost:3000, proxies /api to the dev API
 ```
 
-## Configuration
+## Deploy
 
-| Where    | Variable            | Purpose                                                       |
-|----------|---------------------|---------------------------------------------------------------|
-| frontend | `REACT_APP_API_URL` | Backend base URL (default `http://localhost:8000`)            |
-| backend  | `ALLOWED_ORIGINS`   | Comma-separated CORS origins (default `*`)                    |
+Push to `main`; the Vercel project builds the React app and the function together (see `vercel.json`).
 
 ## API
 
-`POST /api/audit` with `{"url": "https://example.com"}` returns violations, persona friction scores,
-readability grade, screen-reader simulation, an overall 0–100 score, and a fix guide.
-`GET /health` is a liveness check.
+`POST /api/audit` with `{"url": "https://example.com"}` returns `overall_score` (0–100), per-persona
+`friction_score`s, `violations` (axe rule, WCAG criteria, impact, affected elements, fix summary, docs link),
+`readability`, a `screen_reader.simulation`, and a viewport `screenshot`.
 
-Only public addresses are scanned; localhost and private-network URLs are rejected.
+Only public addresses are scanned: localhost, private networks and cloud metadata IPs are rejected, including via redirects.

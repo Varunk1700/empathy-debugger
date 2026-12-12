@@ -1098,3 +1098,15 @@
     border-top: 1px solid var(--border);
   }
 }
+
+/* ── Report additions ── */
+.page-shot { width: 220px; max-width: 100%; margin-left: auto; border-radius: var(--radius-sm); border: 0.5px solid var(--border-md); align-self: center; }
+.learn-link { display: inline-block; margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--blue); }
+.node-list { margin-top: 14px; }
+.node-item { background: var(--bg); border-radius: var(--radius-sm); padding: 10px 12px; margin-top: 8px; }
+.node-sel { font-family: 'Space Mono', monospace; font-size: 11.5px; color: var(--blue); word-break: break-all; }
+.node-html { font-family: 'Space Mono', monospace; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; margin-top: 6px; color: var(--text-muted); }
+.sr-list { list-style: decimal inside; max-height: 320px; overflow-y: auto; font-size: 12.5px; line-height: 1.7; color: var(--text-muted); }
+.sr-list .sr-bad { color: var(--red); font-weight: 600; }
+.sr-empty { font-size: 13px; color: var(--text-muted); }
+@media (max-width: 700px) { .page-shot { width: 100%; margin: 12px 0 0; } }
