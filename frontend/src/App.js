@@ -2,23 +2,30 @@ import React, { useEffect, useRef, useState } from "react";
 import "./styles/App.css";
 
 const API_AUDIT = `${(process.env.REACT_APP_API_URL || "").replace(/\/$/, "")}/api/audit`;
-const LOAD_MESSAGES = [
-  "Loading the page in a real browser...",
-  "Reading the DOM structure...",
-  "Simulating a screen reader...",
-  "Checking color contrast...",
-  "Measuring touch target sizes...",
-  "Checking reading level...",
-  "Scoring against WCAG 2.2...",
-];
+const REPO_URL = "https://github.com/Varunk1700/empathy-debugger";
+const EXAMPLES = ["en.wikipedia.org", "news.ycombinator.com", "bbc.com"];
 const RING_LEN = 2 * Math.PI * 42;
-const MINI_RING_LEN = 2 * Math.PI * 34;
 
 function normalizeUrl(raw) {
   const t = String(raw || "").trim();
   if (!t) return "";
   if (/^https?:\/\//i.test(t)) return t;
   return `https://${t}`;
+}
+
+/** Returns a message when the address can't be a web page, otherwise null. */
+function addressProblem(raw) {
+  const t = String(raw || "").trim();
+  if (!t) return "Enter a web address, like example.com.";
+  if (/\s/.test(t)) return "Web addresses can't contain spaces. Check the address and scan again.";
+  try {
+    const u = new URL(normalizeUrl(t));
+    if (!/^https?:$/.test(u.protocol)) return "Only http and https addresses can be scanned.";
+    if (!u.hostname.includes(".")) return "Add the full address, like example.com.";
+  } catch {
+    return "Add the full address, like example.com.";
+  }
+  return null;
 }
 
 // axe impacts: critical / serious / moderate / minor. "minor" is shown with moderate.
@@ -39,7 +46,7 @@ function buildReportHtml(results) {
       (v, i) => `
   <section class="issue">
     <h2>${i + 1}. ${escapeHtml(v.title)} <span class="badge ${escapeHtml(v.impact)}">${escapeHtml(v.impact)}</span></h2>
-    <p class="meta">WCAG ${escapeHtml(v.wcag)} · ${v.count} element${v.count === 1 ? "" : "s"} · <a href="${escapeHtml(v.help_url)}">How to fix (Deque)</a></p>
+    <p class="meta">${escapeHtml(wcagLabel(v.wcag))} · ${v.count} element${v.count === 1 ? "" : "s"} · <a href="${escapeHtml(v.help_url)}">How to fix (Deque)</a></p>
     <p>${escapeHtml(v.detail)}</p>
     ${(v.nodes || [])
       .map(
@@ -58,8 +65,8 @@ function buildReportHtml(results) {
 <html lang="en"><head><meta charset="utf-8"><title>Accessibility report – ${escapeHtml(domain)}</title>
 <style>
 body{font-family:system-ui,sans-serif;max-width:860px;margin:40px auto;padding:0 20px;color:#181816;line-height:1.5}
-h1{margin-bottom:4px}.sub{color:#68685f;margin-top:0}.issue{border:1px solid #ddd;border-radius:10px;padding:18px 20px;margin:18px 0;break-inside:avoid}
-h2{font-size:18px;margin:0 0 6px}.meta{color:#68685f;font-size:13px;margin:0 0 10px}.badge{font-size:11px;text-transform:uppercase;padding:2px 8px;border-radius:99px;background:#eee;vertical-align:middle}
+h1{margin-bottom:4px}.sub{color:#5f5f57;margin-top:0}.issue{border:1px solid #ddd;border-radius:10px;padding:18px 20px;margin:18px 0;break-inside:avoid}
+h2{font-size:18px;margin:0 0 6px}.meta{color:#5f5f57;font-size:13px;margin:0 0 10px}.badge{font-size:12px;padding:2px 8px;border-radius:99px;background:#eee;vertical-align:middle}
 .critical{background:#fae5e5;color:#6e1a1a}.serious{background:#fae8cc;color:#7a4608}.node{background:#f7f7f5;border-radius:8px;padding:10px 12px;margin:8px 0}
 .sel{font:12px ui-monospace,monospace;color:#143f7a}pre{white-space:pre-wrap;word-break:break-all;font-size:12px;margin:6px 0}.fix{font-size:13px;margin:6px 0 0;color:#2d5a0e}
 @media print{a{color:inherit}}
@@ -87,9 +94,20 @@ function hostnameFromResult(url) {
 }
 
 function frictionStatus(friction) {
-  if (friction >= 60) return { level: "bad", text: "High friction", color: "#A32D2D" };
-  if (friction >= 30) return { level: "warn", text: "Needs work", color: "#BA7517" };
-  return { level: "good", text: "Good", color: "#3B6D11" };
+  if (friction >= 60) return { level: "bad", text: "High friction" };
+  if (friction >= 30) return { level: "warn", text: "Needs work" };
+  return { level: "good", text: "Good" };
+}
+
+function scoreLevel(score) {
+  return score >= 80 ? "good" : score >= 60 ? "warn" : "bad";
+}
+
+function scoreHeadline(score) {
+  if (score >= 90) return "Few barriers found";
+  if (score >= 70) return "Some barriers to fix";
+  if (score >= 50) return "Many barriers to fix";
+  return "Serious barriers";
 }
 
 function downloadFile(content, type, filename) {
@@ -97,262 +115,323 @@ function downloadFile(content, type, filename) {
   const a = document.createElement("a");
   a.href = href;
   a.download = filename;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(href);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 
-function LandingSections() {
+function wcagLabel(wcag) {
+  const w = String(wcag || "");
+  if (/^\d/.test(w)) return `WCAG ${w}`;
+  return w && w !== "—" ? w : "No WCAG reference";
+}
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/* ───────────────────────── Small pieces ───────────────────────── */
+
+function Mark() {
+  return (
+    <svg className="mark" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+      <rect width="28" height="28" rx="7" fill="currentColor" />
+      <circle cx="14" cy="14" r="6.5" fill="none" stroke="var(--bg)" strokeWidth="2.2" />
+      <circle cx="14" cy="14" r="2.2" fill="var(--bg)" />
+    </svg>
+  );
+}
+
+function ScoreRing({ score, size = 96 }) {
+  const level = scoreLevel(score);
+  return (
+    <div className="ring" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox="0 0 96 96" aria-hidden="true">
+        <circle cx="48" cy="48" r="42" fill="none" strokeWidth="7" className="ring-track" />
+        <circle
+          cx="48"
+          cy="48"
+          r="42"
+          fill="none"
+          strokeWidth="7"
+          strokeLinecap="round"
+          className={`ring-fill ring-${level}`}
+          strokeDasharray={RING_LEN}
+          strokeDashoffset={RING_LEN - (score / 100) * RING_LEN}
+        />
+      </svg>
+      <div className="ring-center">
+        <span className="ring-num">{score}</span>
+        <span className="ring-den">of 100</span>
+      </div>
+    </div>
+  );
+}
+
+function GroupBars({ personas }) {
+  return (
+    <ul className="groups">
+      {Object.entries(personas).map(([key, persona]) => {
+        const friction = Math.round(persona.friction_score ?? 0);
+        const ease = Math.max(0, Math.min(100, 100 - friction));
+        const status = frictionStatus(friction);
+        return (
+          <li key={key} className="group">
+            <span className="group-name">{persona.name || key}</span>
+            <span className="group-track" aria-hidden="true">
+              <span className={`group-fill lvl-${status.level}`} style={{ width: `${ease}%` }} />
+            </span>
+            <span className="group-pct">{ease}%</span>
+            <span className={`tag tag-${status.level}`}>{status.text}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** A drawn example of the report, shown beside the hero. */
+function ReportPreview() {
+  const rows = [
+    { t: "Images missing alternative text", m: "WCAG 1.1.1 · 14 elements", lvl: "critical" },
+    { t: "Text contrast below 4.5:1", m: "WCAG 1.4.3 · 9 elements", lvl: "serious" },
+    { t: "Links without a name", m: "WCAG 2.4.4 · 3 elements", lvl: "serious" },
+  ];
+  const groups = [
+    { n: "Blind / screen reader", v: 41, lvl: "bad" },
+    { n: "Motor impaired / keyboard", v: 78, lvl: "good" },
+    { n: "Dyslexia & low vision", v: 63, lvl: "warn" },
+  ];
+  return (
+    <div
+      className="preview"
+      role="img"
+      aria-label="Example report for example.com: score 62 of 100, with screen reader users most affected and three ranked issues."
+    >
+      <div className="preview-bar">
+        <span className="preview-dot" />
+        <span className="preview-dot" />
+        <span className="preview-dot" />
+        <span className="preview-url">example.com</span>
+      </div>
+      <div className="preview-body">
+        <div className="preview-head">
+          <ScoreRing score={62} size={76} />
+          <div>
+            <div className="preview-title">Many barriers to fix</div>
+            <div className="preview-meta">12 issues · reading grade 9</div>
+          </div>
+        </div>
+        <div className="preview-groups">
+          {groups.map((g) => (
+            <div key={g.n} className="pg">
+              <span className="pg-name">{g.n}</span>
+              <span className="group-track">
+                <span className={`group-fill lvl-${g.lvl}`} style={{ width: `${g.v}%` }} />
+              </span>
+              <span className="pg-pct">{g.v}%</span>
+            </div>
+          ))}
+        </div>
+        <ol className="preview-issues">
+          {rows.map((r, i) => (
+            <li key={r.t}>
+              <span className="fix-num">{i + 1}</span>
+              <span className="pi-text">
+                <span className="pi-title">{r.t}</span>
+                <span className="pi-meta">{r.m}</span>
+              </span>
+              <span className={`sev sev-${r.lvl}`}>{r.lvl}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
+  );
+}
+
+/** One input, one processor, three lanes: how a scan flows. */
+function ScanDiagram() {
+  const lanes = ["Screen reader", "Keyboard & motor", "Dyslexia & low vision"];
+  return (
+    <div className="diagram" role="img" aria-label="Your URL goes into headless Chrome running axe-core, and every result is scored for three groups of users: screen reader, keyboard and motor, dyslexia and low vision.">
+      <div className="dg-node dg-in">
+        <span className="dg-k">Input</span>
+        <span className="dg-v">Your URL</span>
+      </div>
+      <div className="dg-wire dg-wire-1">
+        <span className="dg-pulse" />
+      </div>
+      <div className="dg-node dg-core">
+        <span className="dg-k">Engine</span>
+        <span className="dg-v">Headless Chrome + axe-core</span>
+      </div>
+      <div className="dg-fan" aria-hidden="true">
+        <svg viewBox="0 0 60 180" preserveAspectRatio="none">
+          <path d="M0 90 C30 90 30 20 60 20" />
+          <path d="M0 90 L60 90" />
+          <path d="M0 90 C30 90 30 160 60 160" />
+        </svg>
+      </div>
+      <div className="dg-lanes">
+        {lanes.map((l, i) => (
+          <div key={l} className="dg-node dg-lane" style={{ "--i": i }}>
+            <span className="dg-k">Scored for</span>
+            <span className="dg-v">{l}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function LandingSections({ onScanClick }) {
   return (
     <>
-      <section className="why-section">
-        <div className="why-inner">
-          <div className="why-copy">
-            <h2>Why should you check your site&apos;s accessibility?</h2>
-            <p>
-              A web accessibility failure is an invasion of your users&apos; experience - people with disabilities are
-              silently blocked from your product, your content, and your service. We check, score, and give you a
-              concrete path forward.
-            </p>
-            <div className="why-stats">
-              <div className="why-stat">
-                <div className="why-stat-num">1 in 4</div>
-                <div className="why-stat-label">US adults live with a disability</div>
-              </div>
-              <div className="why-stat">
-                <div className="why-stat-num">96.3%</div>
-                <div className="why-stat-label">of home pages have WCAG failures</div>
-              </div>
-              <div className="why-stat">
-                <div className="why-stat-num">$13B</div>
-                <div className="why-stat-label">in e-commerce lost to inaccessible sites</div>
-              </div>
-            </div>
-          </div>
+      <section className="band band-dark" id="how" aria-labelledby="how-title">
+        <div className="wrap">
+          <h2 id="how-title">How a scan works</h2>
+          <p className="lead">One request, usually 10 to 20 seconds. Nothing about the page is stored once the report is sent back.</p>
+          <ScanDiagram />
+          <ol className="steps">
+            <li>
+              <span className="step-n">01</span>
+              <h3>Loads the real page</h3>
+              <p>Chrome opens the address at 1280 × 800, runs its scripts and waits for the network to settle.</p>
+            </li>
+            <li>
+              <span className="step-n">02</span>
+              <h3>Tests the rendered page</h3>
+              <p>axe-core checks the live DOM, and the accessibility tree is read the way a screen reader reads it.</p>
+            </li>
+            <li>
+              <span className="step-n">03</span>
+              <h3>Ranks what to fix first</h3>
+              <p>Each issue is weighted by impact and by how many elements fail, then tied to the users it blocks.</p>
+            </li>
+          </ol>
         </div>
       </section>
 
-      <section className="cards-section">
-        <div className="cards-inner">
-          <div className="cards-copy reveal">
-            <h2>Every site gets a severity rating.</h2>
-            <p>
-              After scanning, your site lands in one of four tiers based on how many users are blocked or frustrated.
-              The goal: reach Good, and stay there.
-            </p>
-            <div className="built-by">
-              <span>Powered by axe-core</span>
-              <div className="built-by-sep" />
-              <span>Live browser scan</span>
-              <div className="built-by-sep" />
-              <span>3 user groups</span>
+      <section className="band" id="checks" aria-labelledby="checks-title">
+        <div className="wrap">
+          <h2 id="checks-title">What it checks</h2>
+          <p className="lead">The axe-core rules tagged for WCAG 2.0, 2.1 and 2.2 at levels A and AA, plus best practices and a reading-level check.</p>
+          <dl className="checks">
+            <div className="check">
+              <dt>Image alternative text</dt>
+              <dd>Every image that carries meaning has an alt attribute.</dd>
+              <dd className="wcag">1.1.1</dd>
             </div>
-            <a href="#wcag" className="cta-link">
-              See all checks →
-            </a>
-          </div>
-          <div className="card-stack">
-            <div className="sev-card" id="cHeads">
-              <div>
-                <div className="c-label">Heads-up.</div>
-                <div className="c-sub">No critical failures, but some users will hit friction.</div>
-              </div>
-              <div className="c-detail">
-                Minor issues on <strong>2 checks</strong>
-              </div>
-              <div className="c-footer">Severity level 01</div>
-              <div className="c-date">EMPATHY-DEBUGGER</div>
+            <div className="check">
+              <dt>Colour contrast</dt>
+              <dd>Text reaches 4.5:1 against its background, 3:1 when large.</dd>
+              <dd className="wcag">1.4.3</dd>
             </div>
-            <div className="sev-card" id="cMedium">
-              <div>
-                <div className="c-label">Medium.</div>
-                <div className="c-sub">Multiple user groups experience real friction.</div>
-              </div>
-              <div className="c-detail">
-                Issues on <strong>1-3 criteria</strong>
-              </div>
-              <div className="c-footer">Severity level 02</div>
-              <div className="c-date">EMPATHY-DEBUGGER</div>
+            <div className="check">
+              <dt>Names for links and buttons</dt>
+              <dd>Every control has text a screen reader can announce.</dd>
+              <dd className="wcag">2.4.4 · 4.1.2</dd>
             </div>
-            <div className="sev-card" id="cHigh">
-              <div>
-                <div className="c-label">High!</div>
-                <div className="c-sub">You are at high risk of excluding significant user groups entirely.</div>
-              </div>
-              <div className="c-detail">
-                Failing <strong>7+ key checks</strong>
-              </div>
-              <div className="c-footer">Severity level 03</div>
-              <div className="c-date">EMPATHY-DEBUGGER</div>
+            <div className="check">
+              <dt>Form labels</dt>
+              <dd>Every input, select and textarea has a label tied to it.</dd>
+              <dd className="wcag">1.3.1 · 4.1.2</dd>
             </div>
-            <div className="sev-card" id="cUgh">
-              <div>
-                <div className="c-label">Ugh.</div>
-                <div className="c-sub">This site is inaccessible to many users.</div>
-              </div>
-              <div className="c-detail">
-                Failing <strong>most key checks</strong>
-              </div>
-              <div className="c-footer">Severity level 04</div>
-              <div className="c-date">EMPATHY-DEBUGGER</div>
+            <div className="check">
+              <dt>Touch target size</dt>
+              <dd>Controls are at least 24 × 24 CSS pixels or spaced apart.</dd>
+              <dd className="wcag">2.5.8</dd>
             </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="info-section" id="how">
-        <div className="info-inner">
-          <div className="info-eyebrow reveal">How it works</div>
-          <h2 className="reveal">Three steps to a more inclusive site.</h2>
-          <p className="reveal">
-            Empathy Debugger runs the axe-core rule engine against WCAG 2.2 A/AA, reads the page the way a screen
-            reader does, and gives you a prioritised fix list you can act on immediately.
+            <div className="check">
+              <dt>Headings and landmarks</dt>
+              <dd>Headings step down in order and content sits in landmark regions.</dd>
+              <dd className="wcag">1.3.1</dd>
+            </div>
+            <div className="check">
+              <dt>Zoom, language and timing</dt>
+              <dd>Zoom stays allowed, the page declares its language, nothing redirects on a timer.</dd>
+              <dd className="wcag">1.4.4 · 3.1.1 · 2.2.1</dd>
+            </div>
+            <div className="check">
+              <dt>Reading level</dt>
+              <dd>A Flesch–Kincaid grade for the main text, with paragraph length.</dd>
+              <dd className="wcag">3.1.5</dd>
+            </div>
+          </dl>
+          <p className="limit">
+            Automated rules find roughly a third of WCAG failures. Before you call a page done, try it with a keyboard and
+            a screen reader.
           </p>
-          <div className="info-grid">
-            <div className="info-card reveal">
-              <div className="info-card-bar" style={{ background: "#3B6D11" }} />
-              <div className="info-card-num">01</div>
-              <h3>Paste your URL</h3>
-              <p>
-                Drop any public URL in. We load the live page in a real browser, including content rendered by
-                JavaScript - no extension needed.
-              </p>
-            </div>
-            <div className="info-card reveal">
-              <div className="info-card-bar" style={{ background: "#185FA5" }} />
-              <div className="info-card-num">02</div>
-              <h3>We simulate 3 user groups</h3>
-              <p>
-                Every check is scored through the lens of blind, motor-impaired, and dyslexic users - all at once.
-              </p>
-            </div>
-            <div className="info-card reveal">
-              <div className="info-card-bar" style={{ background: "#A32D2D" }} />
-              <div className="info-card-num">03</div>
-              <h3>Get a ranked fix list</h3>
-              <p>
-                Every issue is ranked by impact, with the exact elements affected, how to fix them, and a downloadable
-                report. Re-scan after you ship to see your score move.
-              </p>
-            </div>
-          </div>
         </div>
       </section>
 
-      <section className="wcag-section" id="wcag">
-        <div className="wcag-inner">
-          <h2 className="reveal">What we check</h2>
-          <div className="wcag-list">
-            <div className="wcag-item reveal">
-              <div className="wcag-bullet" style={{ background: "#185FA5" }} />
-              <div>
-                <h3>Image alternative text</h3>
-                <p>Every non-decorative image needs an alt attribute. WCAG 1.1.1.</p>
-              </div>
-            </div>
-            <div className="wcag-item reveal">
-              <div className="wcag-bullet" style={{ background: "#A32D2D" }} />
-              <div>
-                <h3>Color contrast</h3>
-                <p>Text must reach 4.5:1 contrast against its background (3:1 for large text). WCAG 1.4.3.</p>
-              </div>
-            </div>
-            <div className="wcag-item reveal">
-              <div className="wcag-bullet" style={{ background: "#BA7517" }} />
-              <div>
-                <h3>Accessible names</h3>
-                <p>Links and buttons need text a screen reader can announce; tab order must stay logical. WCAG 2.4.4, 4.1.2, 2.1.1.</p>
-              </div>
-            </div>
-            <div className="wcag-item reveal">
-              <div className="wcag-bullet" style={{ background: "#3B6D11" }} />
-              <div>
-                <h3>Touch target size</h3>
-                <p>Clickable elements must be at least 24x24 CSS pixels. WCAG 2.5.8.</p>
-              </div>
-            </div>
-            <div className="wcag-item reveal">
-              <div className="wcag-bullet" style={{ background: "#853f7f" }} />
-              <div>
-                <h3>Zoom, timing and language</h3>
-                <p>Pages must allow zoom, avoid timed redirects and autoplay, and declare their language. WCAG 1.4.4, 2.2.1, 3.1.1.</p>
-              </div>
-            </div>
-            <div className="wcag-item reveal">
-              <div className="wcag-bullet" style={{ background: "#0e6b6b" }} />
-              <div>
-                <h3>Reading level</h3>
-                <p>Content should be understandable at a lower-secondary education level. WCAG 3.1.5.</p>
-              </div>
-            </div>
-            <div className="wcag-item reveal">
-              <div className="wcag-bullet" style={{ background: "#5a3a9e" }} />
-              <div>
-                <h3>Form labels</h3>
-                <p>Every input, select, and textarea needs a label. WCAG 3.3.2.</p>
-              </div>
-            </div>
-            <div className="wcag-item reveal">
-              <div className="wcag-bullet" style={{ background: "#8a5f0a" }} />
-              <div>
-                <h3>Semantic structure</h3>
-                <p>Pages must use correct heading hierarchy and landmark regions. WCAG 1.3.1.</p>
-              </div>
-            </div>
+      <section className="band band-close" aria-labelledby="close-title">
+        <div className="wrap close-row">
+          <div>
+            <h2 id="close-title">Scan your first page</h2>
+            <p className="lead">Free, no account, and the report downloads as a single HTML file.</p>
           </div>
+          <button type="button" className="btn btn-primary btn-lg" onClick={onScanClick}>
+            Scan page
+          </button>
         </div>
       </section>
     </>
   );
 }
 
+/* ───────────────────────── App ───────────────────────── */
+
 export default function App() {
   const [url, setUrl] = useState("");
+  const [fieldError, setFieldError] = useState(null);
   const [results, setResults] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [loadMsg, setLoadMsg] = useState(LOAD_MESSAGES[0]);
-  const [loadBar, setLoadBar] = useState(false);
+  const [scanning, setScanning] = useState("");
+  const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState(null);
-  const [showDetailedReport, setShowDetailedReport] = useState(false);
+  const [view, setView] = useState("summary"); // summary | report
   const [severityFilter, setSeverityFilter] = useState("all");
-  const [openIssueIndex, setOpenIssueIndex] = useState(null);
-  const msgIntervalRef = useRef(null);
+  const [openIssue, setOpenIssue] = useState(null);
+  const [scrollToIssue, setScrollToIssue] = useState(null);
+  const inputRef = useRef(null);
+  const timerRef = useRef(null);
+
+  useEffect(() => () => clearInterval(timerRef.current), []);
 
   useEffect(() => {
-    return () => {
-      if (msgIntervalRef.current) clearInterval(msgIntervalRef.current);
-    };
-  }, []);
+    if (scrollToIssue == null) return;
+    const el = document.getElementById(`issue-${scrollToIssue}`);
+    if (el) {
+      el.scrollIntoView({ block: "start" });
+      el.querySelector(".issue-toggle")?.focus({ preventScroll: true });
+    }
+    setScrollToIssue(null);
+  }, [scrollToIssue, view]);
 
-  useEffect(() => {
-    if (results) return;
-    const obs = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((e) => {
-          if (e.isIntersecting) e.target.classList.add("in");
-        });
-      },
-      { threshold: 0.1 }
-    );
-    document.querySelectorAll(".reveal").forEach((el) => obs.observe(el));
-    return () => obs.disconnect();
-  }, [results]);
+  const focusInput = () => {
+    window.scrollTo({ top: 0 });
+    setTimeout(() => inputRef.current?.focus(), 0);
+  };
 
-  const runScan = async () => {
-    const target = normalizeUrl(url);
-    if (!target) return;
-
+  const runScan = async (raw = url) => {
+    const problem = addressProblem(raw);
+    if (problem) {
+      setFieldError(problem);
+      inputRef.current?.focus();
+      return;
+    }
+    const target = normalizeUrl(raw);
+    setFieldError(null);
     setError(null);
     setLoading(true);
-    setLoadMsg(LOAD_MESSAGES[0]);
-    setLoadBar(false);
-    setTimeout(() => setLoadBar(true), 50);
-
-    let i = 0;
-    if (msgIntervalRef.current) clearInterval(msgIntervalRef.current);
-    msgIntervalRef.current = setInterval(() => {
-      i = (i + 1) % LOAD_MESSAGES.length;
-      setLoadMsg(LOAD_MESSAGES[i]);
-    }, 380);
+    setScanning(hostnameFromResult(target));
+    setElapsed(0);
+    const started = Date.now();
+    clearInterval(timerRef.current);
+    timerRef.current = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
 
     try {
       const response = await fetch(API_AUDIT, {
@@ -360,42 +439,50 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: target }),
       });
-
       let data = null;
       try {
         data = await response.json();
       } catch {
-        /* ignore */
+        /* non-JSON error page */
       }
-
       if (!response.ok) {
-        const msg = (data && data.detail) || `Audit failed (${response.status})`;
-        throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+        const msg = data && typeof data.detail === "string" ? data.detail : `The scan stopped with error ${response.status}.`;
+        if (response.status === 400) {
+          setError({ msg: `${msg} Edit the address and scan again.`, retry: false });
+          return;
+        }
+        throw new Error(msg);
       }
-
       setResults(data);
-      setShowDetailedReport(false);
-      setOpenIssueIndex(null);
+      setView("summary");
+      setOpenIssue(null);
       setSeverityFilter("all");
+      window.scrollTo({ top: 0 });
     } catch (err) {
-      setError(err.message || "Failed to audit. Try another URL.");
+      const offline = err instanceof TypeError;
+      setError({
+        msg: offline ? "The scanner couldn't be reached. Check your connection and try again." : err.message,
+        retry: true,
+      });
     } finally {
-      if (msgIntervalRef.current) {
-        clearInterval(msgIntervalRef.current);
-        msgIntervalRef.current = null;
-      }
+      clearInterval(timerRef.current);
       setLoading(false);
-      setLoadBar(false);
     }
+  };
+
+  const scanExample = (host) => {
+    setUrl(host);
+    runScan(host);
   };
 
   const resetScan = () => {
     setResults(null);
-    setShowDetailedReport(false);
-    setOpenIssueIndex(null);
+    setView("summary");
+    setOpenIssue(null);
     setSeverityFilter("all");
-    setUrl("");
     setError(null);
+    setFieldError(null);
+    focusInput();
   };
 
   const downloadReport = () => {
@@ -403,370 +490,413 @@ export default function App() {
     downloadFile(buildReportHtml(results), "text/html", `accessibility-report-${safeName(hostnameFromResult(results.url))}.html`);
   };
 
-  const handleKeyDown = (e) => {
-    if (e.key === "Enter") runScan();
+  const openReport = (issueIdx = null) => {
+    setView("report");
+    setSeverityFilter("all");
+    if (issueIdx == null) {
+      window.scrollTo({ top: 0 });
+    } else {
+      setOpenIssue(issueIdx);
+      setScrollToIssue(issueIdx);
+    }
+  };
+
+  const backToSummary = () => {
+    setView("summary");
+    window.scrollTo({ top: 0 });
   };
 
   const personas = results?.personas || {};
   const violations = results?.violations || [];
   const score = Math.round(results?.overall_score ?? 0);
-  const domain = hostnameFromResult(results?.url);
-  const ringStroke = score >= 80 ? "#3B6D11" : score >= 60 ? "#BA7517" : "#A32D2D";
-  const dashOffset = RING_LEN - (score / 100) * RING_LEN;
-
-  const filteredViolations =
-    severityFilter === "all" ? violations : violations.filter((v) => violationImpact(v) === severityFilter);
-  const critCount = violations.filter((v) => violationImpact(v) === "critical").length;
-  const seriousCount = violations.filter((v) => violationImpact(v) === "serious").length;
-  const moderateCount = violations.filter((v) => violationImpact(v) === "moderate").length;
-  const reportDate = new Date().toLocaleDateString();
+  const domain = hostnameFromResult(results?.final_url || results?.url);
+  const scannedAt = new Date(results?.scanned_at || Date.now());
+  const counts = { all: violations.length, critical: 0, serious: 0, moderate: 0 };
+  violations.forEach((v) => (counts[violationImpact(v)] += 1));
+  const indexed = violations.map((v, idx) => ({ v, idx }));
+  const filtered = severityFilter === "all" ? indexed : indexed.filter(({ v }) => violationImpact(v) === severityFilter);
 
   return (
-    <div className="app-container">
-      <nav>
-        <div className="nav-brand">
-          Empathy <span>Debugger</span>
+    <div className="app">
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
+      <header className="nav">
+        <div className="wrap nav-row">
+          {results ? (
+            <button type="button" className="brand brand-btn" onClick={resetScan}>
+              <Mark />
+              <span className="brand-name">Empathy Debugger</span>
+            </button>
+          ) : (
+            <a className="brand" href="#main">
+              <Mark />
+              <span className="brand-name">Empathy Debugger</span>
+            </a>
+          )}
+          <nav aria-label="Main" className="nav-links">
+            {results ? (
+              <button type="button" className="nav-link" onClick={resetScan}>
+                Scan another page
+              </button>
+            ) : (
+              <>
+                <a className="nav-link" href="#how">
+                  How it works
+                </a>
+                <a className="nav-link" href="#checks">
+                  Checks
+                </a>
+              </>
+            )}
+            <a className="nav-link" href={REPO_URL} target="_blank" rel="noreferrer">
+              GitHub
+            </a>
+          </nav>
         </div>
-        <div className="nav-links">
-          <a href="#how" onClick={(e) => { e.preventDefault(); document.getElementById("how")?.scrollIntoView({ behavior: "smooth" }); }}>How it works</a>
-          <a href="#wcag" onClick={(e) => { e.preventDefault(); document.getElementById("wcag")?.scrollIntoView({ behavior: "smooth" }); }}>WCAG Guide</a>
-          <a href="https://github.com/Varunk1700/empathy-debugger" target="_blank" rel="noreferrer">GitHub</a>
-        </div>
-        <span className="nav-chip">Free Beta</span>
-      </nav>
+      </header>
 
       {!results ? (
-        <main className="landing">
-          <div className="hero">
-            <div className="hero-eyebrow">
-              <span className="eyebrow-dot" />
-              Accessibility Scanner
-            </div>
-            <h1>
-              Debug your site through{" "}
-              <span className="hero-every" aria-label="every">
-                EVERY
-              </span>{" "}
-              user&apos;s eyes.
-            </h1>
-            <p>
-              Scan any URL and see exactly how accessible your site is for blind, motor-impaired, dyslexic, and other
-              users — with fixes ranked by severity.
-            </p>
-          </div>
-
-          <div className="scan-wrap-large">
-            <div className="scan-input-container">
-              <input
-                className="scan-input-large"
-                type="text"
-                inputMode="url"
-                placeholder="https://yoursite.com"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                onKeyDown={handleKeyDown}
-                disabled={loading}
-                aria-label="Website URL"
-              />
-              <button type="button" className="scan-btn-large" onClick={runScan} disabled={loading}>
-                {loading ? "Scanning..." : "Scan →"}
-              </button>
-            </div>
-          </div>
-          <p className="scan-note">Free · No sign-up · Results in seconds</p>
-
-          {error ? <div className="scan-error">{error}</div> : null}
-
-          <div className="status-area" aria-live="polite">
-            {loading ? (
-              <div className="loading-state show">
-                <div className="loading-dots">
-                  <div className="dot" />
-                  <div className="dot" />
-                  <div className="dot" />
-                </div>
-                <div className="loading-msg">{loadMsg}</div>
-                <div className="loading-track">
-                  <div className={`loading-fill${loadBar ? " active" : ""}`} />
-                </div>
-              </div>
-            ) : (
-              <div className="empty">
-                <div className="empty-icon-wrap">
-                  <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden>
-                    <circle cx="13" cy="13" r="9" stroke="#18181660" strokeWidth="1.8" />
-                    <path d="M13 8.5v5.5" stroke="#18181660" strokeWidth="1.8" strokeLinecap="round" />
-                    <circle cx="13" cy="17" r="1" fill="#18181660" />
-                  </svg>
-                </div>
-                <h2>Paste a URL above to start scanning</h2>
-                <p>
-                  We check against WCAG 2.2 and score your site across
-                  <br />
-                  3 user groups with disabilities.
+        <main id="main" tabIndex={-1}>
+          <section className="hero" aria-labelledby="hero-title">
+            <div className="wrap hero-grid">
+              <div className="hero-text">
+                <h1 id="hero-title">Accessibility checker for any public web page</h1>
+                <p className="hero-lead">
+                  Paste a URL. Empathy Debugger opens it in headless Chrome, runs the axe-core rules for WCAG 2.2 AA, and
+                  shows what screen reader, keyboard and low-vision users run into.
                 </p>
-              </div>
-            )}
-          </div>
-          <LandingSections />
-        </main>
-      ) : !showDetailedReport ? (
-        <main className="results-main">
-          <div className="results show">
-            <div className="results-section score-header">
-              <div className="score-ring-wrap">
-                <svg width="96" height="96" viewBox="0 0 96 96" aria-hidden>
-                  <circle cx="48" cy="48" r="42" fill="none" strokeWidth="7" style={{ stroke: "var(--surface2)" }} />
-                  <circle
-                    cx="48"
-                    cy="48"
-                    r="42"
-                    fill="none"
-                    strokeWidth="7"
-                    strokeLinecap="round"
-                    stroke={ringStroke}
-                    strokeDasharray={RING_LEN}
-                    strokeDashoffset={dashOffset}
-                    style={{ transition: "stroke-dashoffset 1.2s cubic-bezier(0.4,0,0.2,1)" }}
-                  />
-                </svg>
-                <div className="score-center">
-                  <span className="score-num">{score}</span>
-                  <span className="score-den">/100</span>
-                </div>
-              </div>
-              <div className="score-info">
-                <div className="score-grade">
-                  {score >= 80 ? "Looking good!" : score >= 60 ? "Needs work" : "Critical issues"}
-                </div>
-                <div className="score-url">{domain}</div>
-                <div className="score-tags">
-                  {score >= 80 ? <span className="stag stag-g">Good start</span> : null}
-                  {violations.length > 0 ? (
-                    <span className="stag stag-d">{violations.length} issues</span>
+
+                <form
+                  className="scan"
+                  noValidate
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    runScan();
+                  }}
+                >
+                  <label htmlFor="scan-url" className="scan-label">
+                    Page address
+                  </label>
+                  <div className={`scan-box${fieldError ? " has-error" : ""}`}>
+                    <input
+                      ref={inputRef}
+                      id="scan-url"
+                      className="scan-input"
+                      type="text"
+                      inputMode="url"
+                      autoComplete="url"
+                      spellCheck={false}
+                      placeholder="example.com"
+                      value={url}
+                      onChange={(e) => {
+                        setUrl(e.target.value);
+                        if (fieldError) setFieldError(null);
+                        if (error) setError(null);
+                      }}
+                      onBlur={() => {
+                        if (url.trim()) setFieldError(addressProblem(url));
+                      }}
+                      disabled={loading}
+                      aria-invalid={fieldError ? "true" : undefined}
+                      aria-describedby={fieldError ? "scan-url-error" : "scan-url-hint"}
+                    />
+                    <button type="submit" className="btn btn-primary scan-btn" disabled={loading}>
+                      {loading ? "Scanning…" : "Scan page"}
+                    </button>
+                  </div>
+                  {fieldError ? (
+                    <p id="scan-url-error" className="field-error">
+                      {fieldError}
+                    </p>
                   ) : (
-                    <span className="stag stag-g">No violations flagged</span>
+                    <p id="scan-url-hint" className="field-hint">
+                      Free, no account. Public pages only.
+                    </p>
                   )}
-                  {results.readability?.grade_level != null ? (
-                    <span className="stag stag-w">Reading grade {results.readability.grade_level}</span>
-                  ) : null}
+                </form>
+
+                <div className="status" aria-live="polite">
+                  {loading ? (
+                    <div className="scanning">
+                      <div className="scanning-row">
+                        <span>
+                          Scanning <strong>{scanning}</strong>
+                        </span>
+                        <span className="elapsed">{elapsed}s</span>
+                      </div>
+                      <div className="progress" aria-hidden="true">
+                        <span />
+                      </div>
+                      <p className="scanning-note">Most pages take 10 to 20 seconds.</p>
+                    </div>
+                  ) : error ? (
+                    <div className="alert" role="alert">
+                      <p>{error.msg}</p>
+                      {error.retry ? (
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => runScan()}>
+                          Try again
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <div className="examples">
+                      <span className="examples-label">Try an example:</span>
+                      {EXAMPLES.map((host) => (
+                        <button key={host} type="button" className="chip" onClick={() => scanExample(host)}>
+                          {host}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
-              {results.screenshot ? (
-                <img className="page-shot" src={results.screenshot} alt={`Screenshot of ${domain} as scanned`} />
-              ) : null}
-            </div>
-
-            <div className="results-section">
-              <div className="section-label">Accessibility by user group</div>
-              {Object.entries(personas).map(([key, persona]) => {
-                const friction = Math.round(persona.friction_score ?? 0);
-                const ease = Math.max(0, Math.min(100, 100 - friction));
-                const status = frictionStatus(friction);
-                const barClass = { bad: "bf-d", warn: "bf-w", good: "bf-g" }[status.level];
-                const statusClass = { bad: "stag-d", warn: "stag-w", good: "stag-g" }[status.level];
-                const statusText = status.text;
-                const icons = { blind_user: "👁️", motor_impaired: "🖱️", dyslexic: "📖" };
-                const icon = icons[key] || "✓";
-                return (
-                  <div key={key} className="metric-row">
-                    <div className="m-label">
-                      <span style={{ fontSize: "16px", marginRight: "6px" }}>{icon}</span>
-                      {(persona.name || key).split("(")[0].trim()}
+              <div className="hero-visual">
+                {loading ? (
+                  <div className="preview preview-skeleton" aria-hidden="true">
+                    <div className="preview-bar">
+                      <span className="preview-dot" />
+                      <span className="preview-dot" />
+                      <span className="preview-dot" />
+                      <span className="preview-url">{scanning}</span>
                     </div>
-                    <div className="bar-track">
-                      <div className={`bar-fill ${barClass}`} style={{ width: `${ease}%` }} />
-                    </div>
-                    <div className="m-pct">{ease}%</div>
-                    <div className="m-status">
-                      <span className={`stag ${statusClass}`}>{statusText}</span>
+                    <div className="preview-body">
+                      <div className="sk sk-head" />
+                      <div className="sk sk-line" />
+                      <div className="sk sk-line" />
+                      <div className="sk sk-line short" />
+                      <div className="sk sk-row" />
+                      <div className="sk sk-row" />
+                      <div className="sk sk-row" />
                     </div>
                   </div>
-                );
-              })}
+                ) : (
+                  <ReportPreview />
+                )}
+              </div>
             </div>
-
-            <div className="results-section">
-              <div className="section-label">Quick fixes — ranked by impact</div>
-              {violations.slice(0, 5).map((violation, i) => {
-                const impact = violationImpact(violation);
-                const fb = impact === "critical" ? "h" : impact === "serious" ? "m" : "l";
-                return (
-                  <div key={i} className="fix-item">
-                    <div className="fix-num">{i + 1}</div>
-                    <div className="fix-body">
-                      <div className="fix-title">{violation.title}</div>
-                      <div className="fix-sub">
-                        WCAG {violation.wcag} · {violation.count} element{violation.count === 1 ? "" : "s"}
-                      </div>
-                    </div>
-                    <span className={`fix-badge fb-${fb}`}>{impact}</span>
-                  </div>
-                );
-              })}
-              {violations.length === 0 && (
-                <p style={{ fontSize: 13, color: "var(--text-muted)" }}>
-                  No issues found by the automated checks. Automated tools catch roughly a third of problems, so also
-                  try the page with a keyboard and a screen reader.
+          </section>
+          <LandingSections onScanClick={focusInput} />
+        </main>
+      ) : view === "summary" ? (
+        <main id="main" tabIndex={-1} className="page">
+          <div className="wrap">
+            <div className="page-head">
+              <div>
+                <p className="eyebrow">Accessibility report</p>
+                <h1>{domain}</h1>
+                <p className="page-meta">
+                  Scanned {scannedAt.toLocaleString()} · WCAG 2.2 AA
                 </p>
-              )}
+              </div>
             </div>
 
-            <div className="results-section results-footer">
-              <button type="button" className="btn-ghost" onClick={resetScan}>
-                ← New scan
+            <div className="summary-grid">
+              <section className="card score-card" aria-labelledby="score-title">
+                <ScoreRing score={score} />
+                <div className="score-text">
+                  <h2 id="score-title">{scoreHeadline(score)}</h2>
+                  <div className="tags">
+                    {violations.length ? (
+                      <span className={`tag ${counts.critical || counts.serious ? "tag-bad" : "tag-warn"}`}>{plural(violations.length, "issue")}</span>
+                    ) : (
+                      <span className="tag tag-good">No issues flagged</span>
+                    )}
+                    {counts.critical ? <span className="tag tag-bad">{counts.critical} critical</span> : null}
+                    {results.readability?.grade_level != null ? (
+                      <span className="tag tag-neutral">Reading grade {results.readability.grade_level}</span>
+                    ) : null}
+                  </div>
+                </div>
+                {results.screenshot ? (
+                  <img className="shot" src={results.screenshot} alt={`The page at ${domain} as the scanner saw it`} />
+                ) : null}
+              </section>
+
+              <section className="card" aria-labelledby="groups-title">
+                <h2 id="groups-title" className="card-title">
+                  Ease of use by group
+                </h2>
+                <GroupBars personas={personas} />
+              </section>
+
+              <section className="card" aria-labelledby="fixes-title">
+                <h2 id="fixes-title" className="card-title">
+                  Fix these first
+                </h2>
+                {violations.length ? (
+                  <ol className="fixes">
+                    {violations.slice(0, 5).map((v, i) => {
+                      const impact = violationImpact(v);
+                      return (
+                        <li key={`${v.id}-${i}`}>
+                          <button type="button" className="fix" onClick={() => openReport(i)}>
+                            <span className="fix-num">{i + 1}</span>
+                            <span className="fix-text">
+                              <span className="fix-title">{v.title}</span>
+                              <span className="fix-meta">
+                                {wcagLabel(v.wcag)} · {plural(v.count, "element")}
+                              </span>
+                            </span>
+                            <span className={`sev sev-${impact}`}>{impact}</span>
+                            <svg className="chev" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                              <path d="M6 3.5L10.5 8L6 12.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                ) : (
+                  <p className="muted-text">
+                    No issues found by the automated checks. They catch roughly a third of problems, so also try the page
+                    with a keyboard and a screen reader.
+                  </p>
+                )}
+              </section>
+            </div>
+
+            <div className="actions">
+              <button type="button" className="btn btn-secondary" onClick={resetScan}>
+                Scan another page
               </button>
-              <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-                <button type="button" className="btn-ghost" onClick={downloadReport}>
+              <div className="actions-right">
+                <button type="button" className="btn btn-secondary" onClick={downloadReport}>
                   Download report
                 </button>
-                <button type="button" className="btn-solid" onClick={() => setShowDetailedReport(true)}>
-                  Detailed report →
+                <button type="button" className="btn btn-primary" onClick={() => openReport()}>
+                  Open full report
                 </button>
               </div>
             </div>
           </div>
         </main>
       ) : (
-        <div className="report-wrap">
-          <aside className="sidebar">
-            <div className="score-card">
-              <div className="score-top">
-                <div className="rring-wrap">
-                  <svg width="80" height="80" viewBox="0 0 80 80" aria-hidden>
-                    <circle cx="40" cy="40" r="34" fill="none" stroke="#eeedea" strokeWidth="6" />
-                    <circle
-                      cx="40"
-                      cy="40"
-                      r="34"
-                      fill="none"
-                      strokeWidth="6"
-                      strokeLinecap="round"
-                      stroke={ringStroke}
-                      strokeDasharray={MINI_RING_LEN}
-                      strokeDashoffset={MINI_RING_LEN - (score / 100) * MINI_RING_LEN}
-                    />
-                  </svg>
-                  <div className="rring-center">
-                    <span className="rring-num">{score}</span>
-                    <span className="rring-den">/100</span>
-                  </div>
-                </div>
-                <div className="score-meta">
-                  <div className="rtitle">{score >= 80 ? "Looking good" : score >= 60 ? "Needs work" : "Critical issues"}</div>
-                  <div className="rurl">{domain}</div>
-                  <div className="rdate">Scanned {new Date().toLocaleDateString()}</div>
+        <main id="main" tabIndex={-1} className="page page-report">
+          <div className="wrap report">
+            <aside className="sidebar" aria-label="Report summary and filters">
+              <div className="card side-score">
+                <ScoreRing score={score} size={80} />
+                <div>
+                  <div className="side-title">{scoreHeadline(score)}</div>
+                  <div className="side-url">{domain}</div>
                 </div>
               </div>
-              <div className="score-stats">
-                <div className="ss"><div className="ss-label">Total</div><div className="ss-val">{violations.length}</div></div>
-                <div className="ss"><div className="ss-label">Critical</div><div className="ss-val">{critCount}</div></div>
-                <div className="ss"><div className="ss-label">Serious</div><div className="ss-val">{seriousCount}</div></div>
-                <div className="ss"><div className="ss-label">Moderate</div><div className="ss-val">{moderateCount}</div></div>
-              </div>
-            </div>
 
-            <div className="filter-card">
-              <div className="card-label">Filter by severity</div>
-              <div className="filter-row">
-                <button type="button" className={`filt-btn ${severityFilter === "all" ? "active" : ""}`} onClick={() => setSeverityFilter("all")}>All <span className="fcount">{violations.length}</span></button>
-                <button type="button" className={`filt-btn ${severityFilter === "critical" ? "active" : ""}`} onClick={() => setSeverityFilter("critical")}>Critical <span className="fcount">{critCount}</span></button>
-                <button type="button" className={`filt-btn ${severityFilter === "serious" ? "active" : ""}`} onClick={() => setSeverityFilter("serious")}>Serious <span className="fcount">{seriousCount}</span></button>
-                <button type="button" className={`filt-btn ${severityFilter === "moderate" ? "active" : ""}`} onClick={() => setSeverityFilter("moderate")}>Moderate <span className="fcount">{moderateCount}</span></button>
-              </div>
-            </div>
-
-            <div className="groups-card">
-              <div className="card-label">Accessibility by user group</div>
-              {Object.entries(personas).map(([key, persona]) => {
-                const friction = Math.round(persona.friction_score ?? 0);
-                const ease = Math.max(0, Math.min(100, 100 - friction));
-                const status = frictionStatus(friction);
-                const badgeClass = { bad: "gb-r", warn: "gb-w", good: "gb-g" }[status.level];
-                const badgeText = status.text;
-                const color = status.color;
-                return (
-                  <div key={key} className="group-row">
-                    <div className="gdot" style={{ background: color }} />
-                    <div className="gname">{(persona.name || key).split("(")[0].trim()}</div>
-                    <div className="gtrack">
-                      <div className="gfill" style={{ background: color, width: `${ease}%` }} />
-                    </div>
-                    <div className="gpct">{ease}%</div>
-                    <span className={`gbadge ${badgeClass}`}>{badgeText}</span>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="groups-card sr-card">
-              <div className="card-label">What a screen reader hears</div>
-              {(results.screen_reader?.simulation || []).length ? (
-                <ol className="sr-list">
-                  {results.screen_reader.simulation.slice(0, 60).map((line, i) => (
-                    <li key={i} className={line.includes("(no name)") ? "sr-bad" : undefined}>
-                      {line}
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p className="sr-empty">The accessibility tree was empty.</p>
-              )}
-            </div>
-          </aside>
-
-          <div className="issues-col">
-            <div className="issues-hdr">
-              <h1>Full accessibility report</h1>
-              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <button type="button" className="btn-ghost" onClick={() => setShowDetailedReport(false)}>← Back</button>
-              </div>
-            </div>
-
-            {filteredViolations.map((v, i) => {
-              const impact = violationImpact(v);
-              const issueKey = `${v.wcag}-${v.title}-${i}`;
-              const isOpen = openIssueIndex === issueKey;
-              return (
-                <div key={issueKey} className={`issue-card${isOpen ? " is-open" : ""}`}>
-                  <div className="issue-hdr" onClick={() => setOpenIssueIndex(isOpen ? null : issueKey)}>
-                    <div className="inum">{i + 1}</div>
-                    <div className="ititle-wrap">
-                      <div className="iwcag">WCAG {v.wcag} · {v.count} element{v.count === 1 ? "" : "s"}</div>
-                      <div className="ititle">{v.title}</div>
-                      <div className="idesc">{v.detail}</div>
-                    </div>
-                    <span className={`fix-badge ${impact === "critical" ? "fb-h" : impact === "serious" ? "fb-m" : "fb-l"}`}>{impact}</span>
-                    <button type="button" className={`expand-btn ${isOpen ? "open" : ""}`} aria-label={`${isOpen ? "Collapse" : "Expand"} ${v.title}`} aria-expanded={isOpen}>
-                      <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M2 4.5L7 9.5L12 4.5" />
-                      </svg>
+              <div className="card">
+                <h2 className="card-title" id="filter-title">
+                  Filter by severity
+                </h2>
+                <div className="filters" role="group" aria-labelledby="filter-title">
+                  {["all", "critical", "serious", "moderate"].map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      className="filter"
+                      aria-pressed={severityFilter === f}
+                      onClick={() => setSeverityFilter(f)}
+                    >
+                      <span>{f === "all" ? "All issues" : f[0].toUpperCase() + f.slice(1)}</span>
+                      <span className="filter-count">{counts[f]}</span>
                     </button>
-                  </div>
-                  <div className={`issue-body ${isOpen ? "open" : ""}`}>
-                    <div className="issue-body-inner">
-                      <div className="issue-panes">
-                        <div className="ipane">
-                          <div className="pane-label">Problem</div>
-                          <p>{v.detail}</p>
+                  ))}
+                </div>
+              </div>
+
+              <div className="card">
+                <h2 className="card-title">Ease of use by group</h2>
+                <GroupBars personas={personas} />
+              </div>
+
+              <div className="card">
+                <h2 className="card-title">What a screen reader hears</h2>
+                {(results.screen_reader?.simulation || []).length ? (
+                  <ol className="sr-list" tabIndex={0} aria-label="Screen reader announcements, in order">
+                    {results.screen_reader.simulation.slice(0, 60).map((line, i) => (
+                      <li key={i} className={line.includes("(no name)") ? "sr-bad" : undefined}>
+                        {line}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="muted-text">The accessibility tree came back empty.</p>
+                )}
+              </div>
+            </aside>
+
+            <div className="issues">
+              <div className="issues-head">
+                <h1>Full report: {domain}</h1>
+                <button type="button" className="btn btn-secondary" onClick={backToSummary}>
+                  Back to summary
+                </button>
+              </div>
+
+              {filtered.map(({ v, idx }) => {
+                const impact = violationImpact(v);
+                const isOpen = openIssue === idx;
+                return (
+                  <article key={`${v.id}-${idx}`} id={`issue-${idx}`} className={`issue${isOpen ? " is-open" : ""}`}>
+                    <div className="issue-hdr">
+                      <span className="issue-num" aria-hidden="true">
+                        {idx + 1}
+                      </span>
+                      <div className="issue-text">
+                        <span className="issue-meta">
+                          {wcagLabel(v.wcag)} · {plural(v.count, "element")}
+                        </span>
+                        <h2 className="issue-h">
+                          <button
+                            type="button"
+                            className="issue-toggle"
+                            aria-expanded={isOpen}
+                            aria-controls={`issue-body-${idx}`}
+                            onClick={() => setOpenIssue(isOpen ? null : idx)}
+                          >
+                            {v.title}
+                          </button>
+                        </h2>
+                        <p className="issue-desc">{v.detail}</p>
+                      </div>
+                      <span className={`sev sev-${impact}`}>{impact}</span>
+                      <span className="expand" aria-hidden="true">
+                        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M2 4.5L7 9.5L12 4.5" />
+                        </svg>
+                      </span>
+                    </div>
+                    <div id={`issue-body-${idx}`} className="issue-body" hidden={!isOpen}>
+                      <div className="panes">
+                        <div className="pane">
+                          <h3 className="pane-title">Who it blocks</h3>
+                          {(v.personas || []).length ? (
+                            <ul className="who">
+                              {v.personas.map((k) => (
+                                <li key={k}>{personas[k]?.name || k}</li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p>Every visitor: this is a general best practice.</p>
+                          )}
                         </div>
-                        <div className="ipane">
-                          <div className="pane-label">How to fix</div>
-                          <p style={{ whiteSpace: "pre-line" }}>{v.nodes?.[0]?.summary || v.title}</p>
+                        <div className="pane">
+                          <h3 className="pane-title">How to fix</h3>
+                          <p className="pre-line">{v.nodes?.[0]?.summary || v.title}</p>
                           {v.help_url ? (
-                            <a className="learn-link" href={v.help_url} target="_blank" rel="noreferrer">
-                              Full guidance →
+                            <a className="link" href={v.help_url} target="_blank" rel="noreferrer">
+                              Read Deque’s guidance for this rule
                             </a>
                           ) : null}
                         </div>
                       </div>
                       {v.nodes?.length ? (
-                        <div className="node-list">
-                          <div className="pane-label">
-                            Affected elements{v.count > v.nodes.length ? ` (showing ${v.nodes.length} of ${v.count})` : ""}
-                          </div>
+                        <div className="nodes">
+                          <h3 className="pane-title">
+                            Affected elements
+                            {v.count > v.nodes.length ? ` (showing ${v.nodes.length} of ${v.count})` : ""}
+                          </h3>
                           {v.nodes.map((n, j) => (
-                            <div key={j} className="node-item">
+                            <div key={j} className="node">
                               <code className="node-sel">{n.target}</code>
                               <pre className="node-html">{n.html}</pre>
                             </div>
@@ -774,38 +904,63 @@ export default function App() {
                         </div>
                       ) : null}
                     </div>
-                  </div>
-                </div>
-              );
-            })}
+                  </article>
+                );
+              })}
 
-            {filteredViolations.length === 0 ? <p>No issues in this filter.</p> : null}
+              {filtered.length === 0 ? (
+                <div className="card empty">
+                  <h2>{violations.length ? `No ${severityFilter} issues on this page` : "No issues flagged"}</h2>
+                  <p className="muted-text">
+                    {violations.length
+                      ? "The other severity levels still have issues to look at."
+                      : "Automated checks catch roughly a third of problems. Try the page with a keyboard and a screen reader too."}
+                  </p>
+                  {violations.length ? (
+                    <button type="button" className="btn btn-secondary" onClick={() => setSeverityFilter("all")}>
+                      Show all issues
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           </div>
-        </div>
+
+          <div className="export-bar">
+            <div className="wrap export-row">
+              <p className="export-info">
+                <strong>{domain}</strong> · {plural(violations.length, "issue")} · score {score} of 100
+              </p>
+              <div className="export-actions">
+                <button type="button" className="btn btn-secondary" onClick={resetScan}>
+                  Scan another page
+                </button>
+                <button type="button" className="btn btn-primary" onClick={downloadReport}>
+                  Download report
+                </button>
+              </div>
+            </div>
+          </div>
+        </main>
       )}
 
-      {results && showDetailedReport ? (
-        <div className="export-bar">
-          <div className="export-info">
-            <strong>{domain}</strong> · {violations.length} issues · Score: {score}/100 · {reportDate}
-          </div>
-          <div className="export-actions" style={{ display: "flex", gap: 10, alignItems: "center" }}>
-            <button type="button" className="btn-ghost" onClick={resetScan}>
-              ← New scan
-            </button>
-            <button type="button" className="btn-solid" onClick={downloadReport}>
-              Download report
-            </button>
-          </div>
+      <footer className="footer">
+        <div className="wrap footer-row">
+          <span className="footer-brand">
+            <Mark />
+            Empathy Debugger
+          </span>
+          <span>
+            Checks run on{" "}
+            <a className="link link-inverse" href="https://github.com/dequelabs/axe-core" target="_blank" rel="noreferrer">
+              axe-core
+            </a>{" "}
+            · Source on{" "}
+            <a className="link link-inverse" href={REPO_URL} target="_blank" rel="noreferrer">
+              GitHub
+            </a>
+          </span>
         </div>
-      ) : null}
-
-      <footer>
-        <div className="footer-brand">Empathy Debugger</div>
-        <div className="footer-links">
-          <a href="https://github.com/Varunk1700/empathy-debugger" target="_blank" rel="noreferrer">GitHub</a>
-        </div>
-        <div>WCAG 2.2 · Built for inclusive web design</div>
       </footer>
     </div>
   );
