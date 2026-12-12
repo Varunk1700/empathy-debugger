@@ -394,6 +394,28 @@ Solution: ${getSolution(v.title)}
     document.body.removeChild(a);
   };
 
+  const downloadFixGuide = () => {
+    if (!results?.fix_guide_html) return;
+    const blob = new Blob([results.fix_guide_html], { type: "text/html" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `fix-guide-${hostnameFromResult(results.url).replace(/[^a-z0-9.-]/gi, "_")}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadFixedHtml = () => {
+    if (!results?.fixed_html) return;
+    const blob = new Blob([results.fixed_html], { type: "text/html" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `fixed-${hostnameFromResult(results.url).replace(/[^a-z0-9.-]/gi, "_")}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const handleKeyDown = (e) => {
     if (e.key === "Enter") runScan();
   };
@@ -606,11 +628,17 @@ Solution: ${getSolution(v.title)}
               <button type="button" className="btn-ghost" onClick={resetScan}>
                 ← New scan
               </button>
-              <div style={{ display: "flex", gap: "10px" }}>
+              <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
                 <button type="button" className="btn-ghost" onClick={generatePDF}>
                   Export report
                 </button>
-                <button type="button" className="btn-solid" onClick={() => setShowDetailedReport(true)}>
+                <button type="button" className="btn-ghost" onClick={downloadFixedHtml}>
+                  Fixed HTML
+                </button>
+                <button type="button" className="btn-solid" onClick={downloadFixGuide} style={{ background: "var(--accent)" }}>
+                  Download Fix Guide
+                </button>
+                <button type="button" className="btn-ghost" onClick={() => setShowDetailedReport(true)}>
                   Detailed report →
                 </button>
               </div>
@@ -692,9 +720,11 @@ Solution: ${getSolution(v.title)}
           <div className="issues-col">
             <div className="issues-hdr">
               <h1>Full accessibility report</h1>
-              <div style={{ display: "flex", gap: 8 }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <button type="button" className="btn-ghost" onClick={() => setShowDetailedReport(false)}>← Back</button>
-                <button type="button" className="btn-solid" onClick={generatePDF}>Export report</button>
+                <button type="button" className="btn-ghost" onClick={generatePDF}>Export</button>
+                <button type="button" className="btn-ghost" onClick={downloadFixedHtml}>Fixed HTML</button>
+                <button type="button" className="btn-solid" onClick={downloadFixGuide}>Download Fix Guide</button>
               </div>
             </div>
 
@@ -721,15 +751,15 @@ Solution: ${getSolution(v.title)}
                   <div className={`issue-body ${isOpen ? "open" : ""}`}>
                     <div className="issue-body-inner">
                       <div className="issue-panes">
-                      <div className="ipane">
-                        <div className="pane-label">Problem</div>
-                        <p>{v.detail}</p>
+                        <div className="ipane">
+                          <div className="pane-label">Problem</div>
+                          <p>{v.detail}</p>
+                        </div>
+                        <div className="ipane">
+                          <div className="pane-label">Solution</div>
+                          <p>{getSolution(v.title)}</p>
+                        </div>
                       </div>
-                      <div className="ipane">
-                        <div className="pane-label">Solution</div>
-                        <p>{getSolution(v.title)}</p>
-                      </div>
-                    </div>
                     </div>
                   </div>
                 </div>
@@ -746,12 +776,18 @@ Solution: ${getSolution(v.title)}
           <div className="export-info">
             <strong>{domain}</strong> · {violations.length} issues · Score: {score}/100 · {reportDate}
           </div>
-          <div className="export-actions">
+          <div className="export-actions" style={{ display: "flex", gap: 10, alignItems: "center" }}>
             <button type="button" className="btn-ghost" onClick={resetScan}>
               ← New scan
             </button>
-            <button type="button" className="btn-solid" onClick={generatePDF}>
-              Export report
+            <button type="button" className="btn-ghost" onClick={generatePDF}>
+              Export
+            </button>
+            <button type="button" className="btn-ghost" onClick={downloadFixedHtml}>
+              Fixed HTML
+            </button>
+            <button type="button" className="btn-solid" onClick={downloadFixGuide}>
+              Download Fix Guide
             </button>
           </div>
         </div>

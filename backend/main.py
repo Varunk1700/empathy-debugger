@@ -14,6 +14,7 @@ One-time browser install::
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import math
 import re
@@ -869,6 +870,159 @@ def overall_accessibility_score(
     return round(max(0.0, min(100.0, raw)), 2)
 
 
+def apply_all_fixes_and_guide(full_html: str) -> tuple[str, str]:
+    """Applies common WCAG fixes and generates a Fix Guide HTML document."""
+    try:
+        root = lxml_html.fromstring(full_html.encode("utf-8"))
+    except Exception:
+        return full_html, "<html><body><p>Could not parse HTML for fixes.</p></body></html>"
+
+    fixes_applied = []
+
+    def record_fix(el, before_html, title, description):
+        after_html = lxml_html.tostring(el, encoding='unicode', pretty_print=False)
+        fixes_applied.append({
+            "title": title,
+            "description": description,
+            "before": before_html,
+            "after": after_html
+        })
+
+    # 1. Missing lang
+    html_el = root if root.tag.lower() == "html" else root.find(".//html")
+    if html_el is not None:
+        if not html_el.get("lang"):
+            before = lxml_html.tostring(html_el, encoding='unicode').split(">")[0] + ">"
+            html_el.set("lang", "en")
+            after = lxml_html.tostring(html_el, encoding='unicode').split(">")[0] + ">"
+            fixes_applied.append({
+                "title": "Add lang attribute",
+                "description": "The <html> element was missing a language. Added lang='en'.",
+                "before": before,
+                "after": after
+            })
+
+    # 2. Missing title
+    head_el = root.find(".//head")
+    if head_el is not None:
+        title_el = head_el.find(".//title")
+        if title_el is None or not str(title_el.text or "").strip():
+            before = lxml_html.tostring(head_el, encoding='unicode').split(">")[0] + ">\n  ...\n</head>"
+            if title_el is None:
+                new_title = lxml_html.Element("title")
+                new_title.text = "Fixed Accessibility Page"
+                head_el.append(new_title)
+            else:
+                title_el.text = "Fixed Accessibility Page"
+            after = lxml_html.tostring(head_el, encoding='unicode').split(">")[0] + ">\n  <title>Fixed Accessibility Page</title>\n  ...\n</head>"
+            fixes_applied.append({
+                "title": "Add Page Title",
+                "description": "Page lacked a title, which is critical for screen readers.",
+                "before": before,
+                "after": after
+            })
+
+    # 3. Missing or empty Alt on images
+    for img in root.iter("img"):
+        alt = img.get("alt")
+        role = (img.get("role") or "").lower()
+        if alt is None and role not in ("presentation", "none"):
+            before = lxml_html.tostring(img, encoding='unicode')
+            img.set("alt", "Descriptive text for image")
+            record_fix(img, before, "Add missing alt text", "Image was missing an alt attribute, making it invisible to screen readers.")
+        elif alt is not None and not str(alt).strip() and role not in ("presentation", "none"):
+            before = lxml_html.tostring(img, encoding='unicode')
+            img.set("alt", "Descriptive text for image")
+            record_fix(img, before, "Fix empty alt text", "Informative image had empty alt text.")
+            
+    # 4. Unnamed buttons
+    for b in root.iter("button"):
+        text = _strip_noise("".join(b.itertext()))
+        aria_label = (b.get("aria-label") or "").strip()
+        aria_labelledby = (b.get("aria-labelledby") or "").strip()
+        if not text and not aria_label and not aria_labelledby:
+            before = lxml_html.tostring(b, encoding='unicode')
+            b.set("aria-label", "Submit action")
+            record_fix(b, before, "Add aria-label to button", "Button had no text or accessible name.")
+
+    # 5. Unnamed inputs without labels
+    for inp in root.iter("input"):
+        t = (inp.get("type") or "text").lower()
+        if t in ("hidden", "submit", "button", "image"):
+            continue
+        inp_id = inp.get("id")
+        aria_label = (inp.get("aria-label") or "").strip()
+        aria_labelledby = (inp.get("aria-labelledby") or "").strip()
+        has_label = False
+        if inp_id:
+            for lab in root.iter("label"):
+                if lab.get("for") == inp_id:
+                    has_label = True
+                    break
+        if not has_label and not aria_label and not aria_labelledby:
+            before = lxml_html.tostring(inp, encoding='unicode')
+            inp.set("aria-label", "Input field")
+            record_fix(inp, before, "Add aria-label to input", "Form input had no associated label.")
+
+    # Generate guide
+    guide_html = [
+        "<!DOCTYPE html>",
+        "<html lang='en'>",
+        "<head>",
+        "<meta charset='utf-8'>",
+        "<title>Accessibility Fix Guide</title>",
+        "<style>",
+        "body { font-family: system-ui, -apple-system, sans-serif; line-height: 1.5; color: #111; max-width: 800px; margin: 40px auto; padding: 0 20px; background: #fafafa; }",
+        ".header { margin-bottom: 40px; }",
+        ".header h1 { font-size: 28px; margin-bottom: 8px; }",
+        ".header p { color: #555; }",
+        ".fix-card { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 24px; margin-bottom: 24px; box-shadow: 0 2px 4px rgba(0,0,0,0.02); }",
+        ".fix-card h3 { margin-top: 0; padding-bottom: 12px; border-bottom: 1px solid #eee; margin-bottom: 16px; font-size: 18px; }",
+        ".fix-desc { color: #444; margin-bottom: 16px; }",
+        ".code-block { background: #1e1e1e; color: #d4d4d4; padding: 16px; border-radius: 6px; overflow-x: auto; font-family: monospace; font-size: 14px; position: relative; margin-bottom: 16px; }",
+        ".code-label { font-size: 12px; text-transform: uppercase; font-weight: 600; color: #888; margin-bottom: 8px; letter-spacing: 0.05em; }",
+        ".copy-btn { position: absolute; top: 12px; right: 12px; background: rgba(255,255,255,0.1); border: none; color: #fff; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 12px; transition: background 0.2s; }",
+        ".copy-btn:hover { background: rgba(255,255,255,0.2); }",
+        ".before { border-left: 3px solid #d9534f; }",
+        ".after { border-left: 3px solid #5cb85c; }",
+        ".success { color: #5cb85c !important; }",
+        "</style>",
+        "</head>",
+        "<body>",
+        "<div class='header'>",
+        "<h1>Accessibility Fix Guide</h1>",
+        f"<p>We've automatically generated {len(fixes_applied)} copy-paste fixes for your code.</p>",
+        "</div>"
+    ]
+
+    for i, fix in enumerate(fixes_applied):
+        before_escaped = html.escape(fix['before'])
+        after_escaped = html.escape(fix['after'])
+        guide_html.append(f"""
+        <div class="fix-card">
+            <h3>{i+1}. {fix['title']}</h3>
+            <p class="fix-desc">{fix['description']}</p>
+            <div class="code-label">Original Issue Code</div>
+            <div class="code-block before">
+               {before_escaped}
+            </div>
+            <div class="code-label" style="color:#5cb85c">Fixed Solution Code</div>
+            <div class="code-block after">
+                <button class="copy-btn" onclick="navigator.clipboard.writeText(this.nextElementSibling.innerText); this.innerText='Copied!'; setTimeout(()=>this.innerText='Copy Code', 2000);">Copy Code</button>
+                <code>{after_escaped}</code>
+            </div>
+        </div>
+        """)
+
+    if not fixes_applied:
+        guide_html.append("<div class='fix-card'><p>No automated fixes were generated for this page.</p></div>")
+
+    guide_html.append("</body></html>")
+
+    fixed_html_str = lxml_html.tostring(root, encoding='unicode')
+    return fixed_html_str, "\n".join(guide_html)
+
+
 def build_audit_response(
     url_str: str,
     full_html: str,
@@ -892,6 +1046,8 @@ def build_audit_response(
     personas = score_personas(violations, grade_level, page_metrics, density)
     overall = overall_accessibility_score(violations, personas)
 
+    fixed_html_str, fix_guide_html_str = apply_all_fixes_and_guide(full_html)
+
     return {
         "url": url_str,
         "wcag": {"violations": violations},
@@ -899,6 +1055,8 @@ def build_audit_response(
         "screen_reader": {"simulation": page_metrics.get("screen_reader_lines", [])},
         "personas": personas,
         "overall_score": overall,
+        "fixed_html": fixed_html_str,
+        "fix_guide_html": fix_guide_html_str,
     }
 
 
