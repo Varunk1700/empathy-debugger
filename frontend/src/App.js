@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import "./styles/App.css";
 
-const API_AUDIT = "http://localhost:8000/api/audit";
+const API_BASE = (process.env.REACT_APP_API_URL || "http://localhost:8000").replace(/\/$/, "");
+const API_AUDIT = `${API_BASE}/api/audit`;
 const LOAD_MESSAGES = [
-  "Crawling DOM structure...",
-  "Checking color contrast ratios...",
-  "Simulating screen reader...",
-  "Analyzing keyboard navigation...",
-  "Testing touch target sizes...",
+  "Loading the page in a real browser...",
+  "Reading the DOM structure...",
+  "Simulating a screen reader...",
+  "Measuring touch target sizes...",
+  "Checking reading level...",
   "Scoring against WCAG 2.2...",
 ];
 const RING_LEN = 2 * Math.PI * 42;
@@ -27,6 +28,10 @@ function violationImpact(wcag) {
   return "moderate";
 }
 
+function safeName(s) {
+  return String(s || "site").replace(/[^a-z0-9.-]/gi, "_");
+}
+
 function hostnameFromResult(url) {
   if (!url) return "";
   try {
@@ -34,6 +39,21 @@ function hostnameFromResult(url) {
   } catch {
     return url;
   }
+}
+
+function frictionStatus(friction) {
+  if (friction >= 60) return { level: "bad", text: "High friction", color: "#A32D2D" };
+  if (friction >= 30) return { level: "warn", text: "Needs work", color: "#BA7517" };
+  return { level: "good", text: "Good", color: "#3B6D11" };
+}
+
+function downloadFile(content, type, filename) {
+  const href = URL.createObjectURL(new Blob([content], { type }));
+  const a = document.createElement("a");
+  a.href = href;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(href);
 }
 
 function getSolution(issueTitle) {
@@ -95,9 +115,9 @@ function LandingSections() {
             <div className="built-by">
               <span>Checks against WCAG 2.2</span>
               <div className="built-by-sep" />
-              <span>Updated weekly</span>
+              <span>Live browser scan</span>
               <div className="built-by-sep" />
-              <span>5 user groups</span>
+              <span>3 user groups</span>
             </div>
             <a href="#wcag" className="cta-link">
               See all checks →
@@ -143,7 +163,7 @@ function LandingSections() {
                 <div className="c-sub">This site is inaccessible to many users.</div>
               </div>
               <div className="c-detail">
-                Found on <strong>7 websites</strong>
+                Failing <strong>most key checks</strong>
               </div>
               <div className="c-footer">Severity level 04</div>
               <div className="c-date">EMPATHY-DEBUGGER</div>
@@ -157,8 +177,8 @@ function LandingSections() {
           <div className="info-eyebrow reveal">How it works</div>
           <h2 className="reveal">Three steps to a more inclusive site.</h2>
           <p className="reveal">
-            Empathy Debugger runs automated checks across the full WCAG 2.2 checklist, simulates real users with
-            disabilities, and gives you a prioritised fix list you can act on immediately.
+            Empathy Debugger runs automated checks drawn from WCAG 2.2, simulates how people with disabilities
+            experience the page, and gives you a prioritised fix list you can act on immediately.
           </p>
           <div className="info-grid">
             <div className="info-card reveal">
@@ -166,17 +186,16 @@ function LandingSections() {
               <div className="info-card-num">01</div>
               <h3>Paste your URL</h3>
               <p>
-                Drop any public URL in. We crawl the live page including rendered JavaScript, iframes, and dynamic
-                content - no extension needed.
+                Drop any public URL in. We load the live page in a real browser, including content rendered by
+                JavaScript - no extension needed.
               </p>
             </div>
             <div className="info-card reveal">
               <div className="info-card-bar" style={{ background: "#185FA5" }} />
               <div className="info-card-num">02</div>
-              <h3>We simulate 5 user groups</h3>
+              <h3>We simulate 3 user groups</h3>
               <p>
-                Our engine checks your page through the lens of blind, motor-impaired, dyslexic, deaf, and
-                cognitively-diverse users - all at once.
+                Every check is scored through the lens of blind, motor-impaired, and dyslexic users - all at once.
               </p>
             </div>
             <div className="info-card reveal">
@@ -184,8 +203,8 @@ function LandingSections() {
               <div className="info-card-num">03</div>
               <h3>Get a ranked fix list</h3>
               <p>
-                Every issue is ranked by how many users it blocks and how easy it is to fix. Your score updates as you
-                ship changes.
+                Every issue is ranked by severity, with a plain-language fix and a downloadable fix guide. Re-scan
+                after you ship to see your score move.
               </p>
             </div>
           </div>
@@ -206,29 +225,29 @@ function LandingSections() {
             <div className="wcag-item reveal">
               <div className="wcag-bullet" style={{ background: "#A32D2D" }} />
               <div>
-                <h4>Color contrast ratio</h4>
-                <p>Text must achieve 4.5:1 contrast against its background. WCAG 1.4.3.</p>
+                <h4>Zoom and timing</h4>
+                <p>Pages must allow zoom and avoid auto-advancing content or timed redirects. WCAG 1.4.4, 2.2.1, 2.2.2.</p>
               </div>
             </div>
             <div className="wcag-item reveal">
               <div className="wcag-bullet" style={{ background: "#BA7517" }} />
               <div>
-                <h4>Keyboard navigability</h4>
-                <p>All interactive elements must be operable by keyboard alone. WCAG 2.1.1, 2.4.7.</p>
+                <h4>Accessible names</h4>
+                <p>Links and buttons need text a screen reader can announce; tab order must stay logical. WCAG 2.4.4, 4.1.2, 2.1.1.</p>
               </div>
             </div>
             <div className="wcag-item reveal">
               <div className="wcag-bullet" style={{ background: "#3B6D11" }} />
               <div>
                 <h4>Touch target size</h4>
-                <p>Clickable elements must be at least 24x24 CSS pixels. WCAG 2.5.5.</p>
+                <p>Clickable elements must be at least 24x24 CSS pixels. WCAG 2.5.8.</p>
               </div>
             </div>
             <div className="wcag-item reveal">
               <div className="wcag-bullet" style={{ background: "#853f7f" }} />
               <div>
-                <h4>Video captions</h4>
-                <p>All pre-recorded video with audio must include synchronized captions. WCAG 1.2.2.</p>
+                <h4>Page language and title</h4>
+                <p>Every page needs a lang attribute and a descriptive title. WCAG 3.1.1, 2.4.2.</p>
               </div>
             </div>
             <div className="wcag-item reveal">
@@ -241,8 +260,8 @@ function LandingSections() {
             <div className="wcag-item reveal">
               <div className="wcag-bullet" style={{ background: "#5a3a9e" }} />
               <div>
-                <h4>Form labels and errors</h4>
-                <p>Every input needs a label. Errors must be described in text. WCAG 1.3.1, 3.3.2.</p>
+                <h4>Form labels</h4>
+                <p>Every input, select, and textarea needs a label. WCAG 3.3.2.</p>
               </div>
             </div>
             <div className="wcag-item reveal">
@@ -352,7 +371,7 @@ export default function App() {
     setError(null);
   };
 
-  const generatePDF = () => {
+  const exportReport = () => {
     if (!results) return;
     const domain = hostnameFromResult(results.url);
     const score = Math.round(results.overall_score ?? 0);
@@ -385,35 +404,17 @@ Solution: ${getSolution(v.title)}
 
 `;
     });
-    const a = document.createElement("a");
-    a.href = "data:text/plain;charset=utf-8," + encodeURIComponent(content);
-    a.download = `accessibility-report-${domain.replace(/[^a-z0-9.-]/gi, "_")}.txt`;
-    a.style.display = "none";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    downloadFile(content, "text/plain;charset=utf-8", `accessibility-report-${safeName(domain)}.txt`);
   };
 
   const downloadFixGuide = () => {
     if (!results?.fix_guide_html) return;
-    const blob = new Blob([results.fix_guide_html], { type: "text/html" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `fix-guide-${hostnameFromResult(results.url).replace(/[^a-z0-9.-]/gi, "_")}.html`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadFile(results.fix_guide_html, "text/html", `fix-guide-${safeName(hostnameFromResult(results.url))}.html`);
   };
 
   const downloadFixedHtml = () => {
     if (!results?.fixed_html) return;
-    const blob = new Blob([results.fixed_html], { type: "text/html" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `fixed-${hostnameFromResult(results.url).replace(/[^a-z0-9.-]/gi, "_")}.html`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadFile(results.fixed_html, "text/html", `fixed-${safeName(hostnameFromResult(results.url))}.html`);
   };
 
   const handleKeyDown = (e) => {
@@ -443,7 +444,7 @@ Solution: ${getSolution(v.title)}
         <div className="nav-links">
           <a href="#how" onClick={(e) => { e.preventDefault(); document.getElementById("how")?.scrollIntoView({ behavior: "smooth" }); }}>How it works</a>
           <a href="#wcag" onClick={(e) => { e.preventDefault(); document.getElementById("wcag")?.scrollIntoView({ behavior: "smooth" }); }}>WCAG Guide</a>
-          <a href="#">API</a>
+          <a href="https://github.com/Varunk1700/empathy-debugger" target="_blank" rel="noreferrer">GitHub</a>
         </div>
         <span className="nav-chip">Free Beta</span>
       </nav>
@@ -464,7 +465,7 @@ Solution: ${getSolution(v.title)}
             </h1>
             <p>
               Scan any URL and see exactly how accessible your site is for blind, motor-impaired, dyslexic, and other
-              users — with fixes ranked by real-world impact.
+              users — with fixes ranked by severity.
             </p>
           </div>
 
@@ -516,7 +517,7 @@ Solution: ${getSolution(v.title)}
                 <p>
                   We check against WCAG 2.2 and score your site across
                   <br />
-                  5 different user groups with disabilities.
+                  3 user groups with disabilities.
                 </p>
               </div>
             )}
@@ -569,18 +570,10 @@ Solution: ${getSolution(v.title)}
               {Object.entries(personas).map(([key, persona]) => {
                 const friction = Math.round(persona.friction_score ?? 0);
                 const ease = Math.max(0, Math.min(100, 100 - friction));
-                let barClass = "bf-g";
-                if (friction >= 60) barClass = "bf-d";
-                else if (friction >= 30) barClass = "bf-w";
-                let statusClass = "stag-g";
-                let statusText = "Good";
-                if (friction >= 60) {
-                  statusClass = "stag-d";
-                  statusText = "High friction";
-                } else if (friction >= 30) {
-                  statusClass = "stag-w";
-                  statusText = "Needs work";
-                }
+                const status = frictionStatus(friction);
+                const barClass = { bad: "bf-d", warn: "bf-w", good: "bf-g" }[status.level];
+                const statusClass = { bad: "stag-d", warn: "stag-w", good: "stag-g" }[status.level];
+                const statusText = status.text;
                 const icons = { blind_user: "👁️", motor_impaired: "🖱️", dyslexic: "📖" };
                 const icon = icons[key] || "✓";
                 return (
@@ -629,7 +622,7 @@ Solution: ${getSolution(v.title)}
                 ← New scan
               </button>
               <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-                <button type="button" className="btn-ghost" onClick={generatePDF}>
+                <button type="button" className="btn-ghost" onClick={exportReport}>
                   Export report
                 </button>
                 <button type="button" className="btn-ghost" onClick={downloadFixedHtml}>
@@ -699,9 +692,10 @@ Solution: ${getSolution(v.title)}
               {Object.entries(personas).map(([key, persona]) => {
                 const friction = Math.round(persona.friction_score ?? 0);
                 const ease = Math.max(0, Math.min(100, 100 - friction));
-                const badgeClass = friction >= 60 ? "gb-r" : friction >= 30 ? "gb-w" : "gb-g";
-                const badgeText = friction >= 60 ? "High friction" : friction >= 30 ? "Needs work" : "Good";
-                const color = friction >= 60 ? "#A32D2D" : friction >= 30 ? "#BA7517" : "#3B6D11";
+                const status = frictionStatus(friction);
+                const badgeClass = { bad: "gb-r", warn: "gb-w", good: "gb-g" }[status.level];
+                const badgeText = status.text;
+                const color = status.color;
                 return (
                   <div key={key} className="group-row">
                     <div className="gdot" style={{ background: color }} />
@@ -722,9 +716,6 @@ Solution: ${getSolution(v.title)}
               <h1>Full accessibility report</h1>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <button type="button" className="btn-ghost" onClick={() => setShowDetailedReport(false)}>← Back</button>
-                <button type="button" className="btn-ghost" onClick={generatePDF}>Export</button>
-                <button type="button" className="btn-ghost" onClick={downloadFixedHtml}>Fixed HTML</button>
-                <button type="button" className="btn-solid" onClick={downloadFixGuide}>Download Fix Guide</button>
               </div>
             </div>
 
@@ -780,7 +771,7 @@ Solution: ${getSolution(v.title)}
             <button type="button" className="btn-ghost" onClick={resetScan}>
               ← New scan
             </button>
-            <button type="button" className="btn-ghost" onClick={generatePDF}>
+            <button type="button" className="btn-ghost" onClick={exportReport}>
               Export
             </button>
             <button type="button" className="btn-ghost" onClick={downloadFixedHtml}>
@@ -796,10 +787,7 @@ Solution: ${getSolution(v.title)}
       <footer>
         <div className="footer-brand">Empathy Debugger</div>
         <div className="footer-links">
-          <a href="#">Privacy</a>
-          <a href="#">Terms</a>
-          <a href="#">API docs</a>
-          <a href="#">GitHub</a>
+          <a href="https://github.com/Varunk1700/empathy-debugger" target="_blank" rel="noreferrer">GitHub</a>
         </div>
         <div>WCAG 2.2 · Built for inclusive web design</div>
       </footer>

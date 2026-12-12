@@ -15,9 +15,12 @@ from __future__ import annotations
 
 import asyncio
 import html
+import ipaddress
 import logging
 import math
+import os
 import re
+import socket
 from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlparse
@@ -89,12 +92,15 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title=APP_NAME, lifespan=lifespan)
+
+# Comma-separated list, e.g. "https://empathy-debugger.vercel.app". Defaults to any origin.
+ALLOWED_ORIGINS = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
 
 
@@ -249,6 +255,26 @@ def analyze_text_density_and_complexity(text: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+SKIP_INPUT_TYPES = ("hidden", "submit", "button", "image", "reset")
+
+
+def unlabeled_form_controls(root: Any) -> list[Any]:
+    """Inputs/selects/textareas with no <label for>, wrapping <label>, aria-label or aria-labelledby."""
+    label_fors = {lab.get("for") for lab in root.iter("label") if lab.get("for")}
+    found = []
+    for el in root.iter("input", "select", "textarea"):
+        if el.tag == "input" and (el.get("type") or "text").lower() in SKIP_INPUT_TYPES:
+            continue
+        if el.get("id") in label_fors:
+            continue
+        if (el.get("aria-label") or "").strip() or (el.get("aria-labelledby") or "").strip():
+            continue
+        if any(anc.tag == "label" for anc in el.iterancestors()):
+            continue
+        found.append(el)
+    return found
+
+
 def run_wcag_checks(full_html: str, page_metrics: dict[str, Any]) -> list[dict[str, Any]]:
     """
     Run parser-based WCAG-oriented heuristics on HTML.
@@ -285,20 +311,7 @@ def run_wcag_checks(full_html: str, page_metrics: dict[str, Any]) -> list[dict[s
         add("4.1.1", "Parsing", "HTML could not be parsed for static analysis.")
         return violations
 
-    # 3.1.1 Language of Page
-    html_el = root if root.tag.lower() == "html" else root.find(".//html")
-    if html_el is not None:
-        lang = (html_el.get("lang") or "").strip()
-        if not lang:
-            add("3.1.1", "Missing lang on html", "The <html> element has no lang attribute.")
-    else:
-        add("3.1.1", "Missing html element", "No <html> element found.")
-
-    # 2.4.2 Page titled
-    title_el = root.find(".//title")
-    title_text = (title_el.text or "").strip() if title_el is not None else ""
-    if not title_text:
-        add("2.4.2", "Missing document title", "No non-empty <title> element.")
+    # lang (3.1.1) and title (2.4.2) are checked on the live DOM in PAGE_EVALUATE_SCRIPT.
 
     # 1.1.1 Images — aggregate alt issues
     missing_alt = 0
@@ -353,52 +366,7 @@ def run_wcag_checks(full_html: str, page_metrics: dict[str, Any]) -> list[dict[s
         )
 
     # 3.3.2 Unlabeled form controls
-    unlabeled_inputs = 0
-    for inp in root.iter("input"):
-        t = (inp.get("type") or "text").lower()
-        if t in ("hidden", "submit", "button", "image"):
-            continue
-        inp_id = inp.get("id")
-        aria_label = (inp.get("aria-label") or "").strip()
-        aria_labelledby = (inp.get("aria-labelledby") or "").strip()
-        has_label = False
-        if inp_id:
-            for lab in root.iter("label"):
-                if lab.get("for") == inp_id:
-                    has_label = True
-                    break
-        if not has_label and not aria_label and not aria_labelledby:
-            unlabeled_inputs += 1
-
-    unlabeled_selects = 0
-    for sel in root.iter("select"):
-        sel_id = sel.get("id")
-        aria_label = (sel.get("aria-label") or "").strip()
-        aria_labelledby = (sel.get("aria-labelledby") or "").strip()
-        has_label = False
-        if sel_id:
-            for lab in root.iter("label"):
-                if lab.get("for") == sel_id:
-                    has_label = True
-                    break
-        if not has_label and not aria_label and not aria_labelledby:
-            unlabeled_selects += 1
-
-    unlabeled_textareas = 0
-    for ta in root.iter("textarea"):
-        ta_id = ta.get("id")
-        aria_label = (ta.get("aria-label") or "").strip()
-        aria_labelledby = (ta.get("aria-labelledby") or "").strip()
-        has_label = False
-        if ta_id:
-            for lab in root.iter("label"):
-                if lab.get("for") == ta_id:
-                    has_label = True
-                    break
-        if not has_label and not aria_label and not aria_labelledby:
-            unlabeled_textareas += 1
-
-    uc = unlabeled_inputs + unlabeled_selects + unlabeled_textareas
+    uc = len(unlabeled_form_controls(root))
     if uc:
         add(
             "3.3.2",
@@ -489,8 +457,8 @@ PAGE_EVALUATE_SCRIPT = r"""
   if (!lang || !lang.trim()) {
     violations.push({
       wcag: "3.1.1",
-      title: "Missing lang (DOM)",
-      detail: "document.documentElement has no lang in live DOM.",
+      title: "Missing lang on html",
+      detail: "The <html> element has no lang attribute, so screen readers may use the wrong voice.",
       count: 1,
       nodes: [],
     });
@@ -500,8 +468,8 @@ PAGE_EVALUATE_SCRIPT = r"""
   if (!title.trim()) {
     violations.push({
       wcag: "2.4.2",
-      title: "Empty document.title",
-      detail: "document.title is empty in live DOM.",
+      title: "Missing document title",
+      detail: "The page has no title, which screen readers announce first.",
       count: 1,
       nodes: [],
     });
@@ -669,6 +637,21 @@ PAGE_EVALUATE_SCRIPT = r"""
 """
 
 
+def is_public_host(hostname: str | None) -> bool:
+    """True only if every address the hostname resolves to is a public IP (blocks SSRF to localhost/LAN/metadata)."""
+    if not hostname:
+        return False
+    try:
+        infos = socket.getaddrinfo(hostname, None)
+    except socket.gaierror:
+        return False
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if not ip.is_global:
+            return False
+    return True
+
+
 async def fetch_page_bundle(browser: Any, url: str) -> dict[str, Any]:
     """
     Open a new page, navigate, wait for hydration, return HTML and metrics.
@@ -677,6 +660,18 @@ async def fetch_page_bundle(browser: Any, url: str) -> dict[str, Any]:
     client-side hydration (SPAs).
     """
     page = await browser.new_page()
+
+    async def guard_navigation(route: Any) -> None:
+        # Re-check redirects / frame navigations so a public URL can't bounce to an internal one.
+        req = route.request
+        if req.is_navigation_request():
+            host = urlparse(req.url).hostname
+            if not await asyncio.to_thread(is_public_host, host):
+                await route.abort("blockedbyclient")
+                return
+        await route.continue_()
+
+    await page.route("**/*", guard_navigation)
     try:
         await page.goto(
             url,
@@ -945,24 +940,11 @@ def apply_all_fixes_and_guide(full_html: str) -> tuple[str, str]:
             b.set("aria-label", "Submit action")
             record_fix(b, before, "Add aria-label to button", "Button had no text or accessible name.")
 
-    # 5. Unnamed inputs without labels
-    for inp in root.iter("input"):
-        t = (inp.get("type") or "text").lower()
-        if t in ("hidden", "submit", "button", "image"):
-            continue
-        inp_id = inp.get("id")
-        aria_label = (inp.get("aria-label") or "").strip()
-        aria_labelledby = (inp.get("aria-labelledby") or "").strip()
-        has_label = False
-        if inp_id:
-            for lab in root.iter("label"):
-                if lab.get("for") == inp_id:
-                    has_label = True
-                    break
-        if not has_label and not aria_label and not aria_labelledby:
-            before = lxml_html.tostring(inp, encoding='unicode')
-            inp.set("aria-label", "Input field")
-            record_fix(inp, before, "Add aria-label to input", "Form input had no associated label.")
+    # 5. Form controls without labels
+    for inp in unlabeled_form_controls(root):
+        before = lxml_html.tostring(inp, encoding='unicode')
+        inp.set("aria-label", "Input field")
+        record_fix(inp, before, "Add aria-label to form control", "Form control had no associated label.")
 
     # Generate guide
     guide_html = [
@@ -1088,6 +1070,8 @@ async def audit(request: Request, body: AuditRequest) -> dict[str, Any]:
     parsed = urlparse(url_str)
     if parsed.scheme not in ("http", "https"):
         raise HTTPException(status_code=400, detail="Only http and https URLs are supported.")
+    if not await asyncio.to_thread(is_public_host, parsed.hostname):
+        raise HTTPException(status_code=400, detail="That address isn't a public website.")
 
     logger.info("Audit started url=%s", url_str)
 
