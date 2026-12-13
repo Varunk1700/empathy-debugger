@@ -127,6 +127,27 @@ function wcagLabel(wcag) {
   return w && w !== "—" ? w : "No WCAG reference";
 }
 
+/** Address for the share link: drops https:// and a bare trailing slash. */
+function shortAddress(url) {
+  return String(url || "").replace(/^https:\/\//i, "").replace(/^([^/?#]+)\/$/, "$1");
+}
+
+function urlFromLocation() {
+  try {
+    return new URLSearchParams(window.location.search).get("url") || "";
+  } catch {
+    return "";
+  }
+}
+
+function linkFor(target, view) {
+  const q = new URLSearchParams({ url: shortAddress(target) });
+  if (view === "report") q.set("view", "report");
+  return `${window.location.pathname}?${q.toString().replace(/%2F/g, "/")}`;
+}
+
+const TITLE = "Empathy Debugger: accessibility checker for any public web page";
+
 function plural(n, word) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
@@ -392,14 +413,59 @@ export default function App() {
   const [scanning, setScanning] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState(null);
-  const [view, setView] = useState("summary"); // summary | report
+  const [view, setView] = useState("landing"); // landing | summary | report
   const [severityFilter, setSeverityFilter] = useState("all");
   const [openIssue, setOpenIssue] = useState(null);
   const [scrollToIssue, setScrollToIssue] = useState(null);
+  const [copied, setCopied] = useState(false);
   const inputRef = useRef(null);
   const timerRef = useRef(null);
+  const firstRender = useRef(true);
+  const resultsRef = useRef(null);
+  resultsRef.current = results;
 
   useEffect(() => () => clearInterval(timerRef.current), []);
+
+  // A shared link (?url=example.com) starts its scan on load.
+  const sharedStarted = useRef(false);
+  useEffect(() => {
+    if (sharedStarted.current) return;
+    sharedStarted.current = true;
+    const shared = urlFromLocation();
+    if (shared) {
+      setUrl(shared);
+      runScan(shared, { replace: true, view: new URLSearchParams(window.location.search).get("view") });
+    }
+  }, []);
+
+  // Browser Back and Forward move between the landing page, summary and full report.
+  useEffect(() => {
+    const onPop = (e) => {
+      const next = e.state?.view || (urlFromLocation() ? "summary" : "landing");
+      setView(resultsRef.current ? next : "landing");
+      setOpenIssue(null);
+      setSeverityFilter("all");
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  // Each view gets its own title, and focus moves to its heading so screen readers announce the change.
+  useEffect(() => {
+    const host = hostnameFromResult(results?.final_url || results?.url);
+    document.title =
+      view === "summary" && results
+        ? `${host}: accessibility score ${Math.round(results.overall_score ?? 0)} · Empathy Debugger`
+        : view === "report" && results
+          ? `Full report for ${host} · Empathy Debugger`
+          : TITLE;
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    if (view === "landing") inputRef.current?.focus({ preventScroll: true });
+    else if (scrollToIssue == null) document.querySelector("main h1")?.focus({ preventScroll: true });
+  }, [view, results]);
 
   useEffect(() => {
     if (scrollToIssue == null) return;
@@ -416,7 +482,7 @@ export default function App() {
     setTimeout(() => inputRef.current?.focus(), 0);
   };
 
-  const runScan = async (raw = url) => {
+  const runScan = async (raw = url, { replace = false, view: startView = null } = {}) => {
     const problem = addressProblem(raw);
     if (problem) {
       setFieldError(problem);
@@ -446,17 +512,27 @@ export default function App() {
         /* non-JSON error page */
       }
       if (!response.ok) {
-        const msg = data && typeof data.detail === "string" ? data.detail : `The scan stopped with error ${response.status}.`;
-        if (response.status === 400) {
+        const msg =
+          data && typeof data.detail === "string"
+            ? data.detail
+            : response.status === 429
+              ? "Too many scans from your connection. Wait a minute, then scan again."
+              : response.status === 504
+                ? "The page took too long to scan."
+                : `The scan stopped with error ${response.status}.`;
+        if (response.status === 400 || response.status === 422) {
           setError({ msg: `${msg} Edit the address and scan again.`, retry: false });
           return;
         }
         throw new Error(msg);
       }
+      const nextView = startView === "report" ? "report" : "summary";
+      window.history[replace ? "replaceState" : "pushState"]({ view: nextView }, "", linkFor(target, nextView));
       setResults(data);
-      setView("summary");
+      setView(nextView);
       setOpenIssue(null);
       setSeverityFilter("all");
+      setCopied(false);
       window.scrollTo({ top: 0 });
     } catch (err) {
       const offline = err instanceof TypeError;
@@ -476,13 +552,13 @@ export default function App() {
   };
 
   const resetScan = () => {
-    setResults(null);
-    setView("summary");
+    window.history.pushState({ view: "landing" }, "", window.location.pathname);
+    setView("landing");
     setOpenIssue(null);
     setSeverityFilter("all");
     setError(null);
     setFieldError(null);
-    focusInput();
+    window.scrollTo({ top: 0 });
   };
 
   const downloadReport = () => {
@@ -491,6 +567,7 @@ export default function App() {
   };
 
   const openReport = (issueIdx = null) => {
+    window.history.pushState({ view: "report" }, "", linkFor(results.url, "report"));
     setView("report");
     setSeverityFilter("all");
     if (issueIdx == null) {
@@ -502,8 +579,20 @@ export default function App() {
   };
 
   const backToSummary = () => {
+    window.history.pushState({ view: "summary" }, "", linkFor(results.url, "summary"));
     setView("summary");
     window.scrollTo({ top: 0 });
+  };
+
+  const copyLink = async () => {
+    const link = `${window.location.origin}${linkFor(results.url, "summary")}`;
+    try {
+      await navigator.clipboard.writeText(link);
+    } catch {
+      window.prompt("Copy this link:", link);
+    }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2500);
   };
 
   const personas = results?.personas || {};
@@ -511,6 +600,13 @@ export default function App() {
   const score = Math.round(results?.overall_score ?? 0);
   const domain = hostnameFromResult(results?.final_url || results?.url);
   const scannedAt = new Date(results?.scanned_at || Date.now());
+  const redirectedFrom =
+    results && results.final_url && hostnameFromResult(results.url) !== hostnameFromResult(results.final_url)
+      ? hostnameFromResult(results.url)
+      : null;
+  const httpStatus = results?.http_status;
+  const reading = results?.readability || {};
+  const readingNotes = (personas.dyslexic?.issues || []).filter((t) => /reading level|paragraph|long words/i.test(t));
   const counts = { all: violations.length, critical: 0, serious: 0, moderate: 0 };
   violations.forEach((v) => (counts[violationImpact(v)] += 1));
   const indexed = violations.map((v, idx) => ({ v, idx }));
@@ -523,7 +619,7 @@ export default function App() {
       </a>
       <header className="nav">
         <div className="wrap nav-row">
-          {results ? (
+          {results && view !== "landing" ? (
             <button type="button" className="brand brand-btn" onClick={resetScan}>
               <Mark />
               <span className="brand-name">Empathy Debugger</span>
@@ -535,7 +631,7 @@ export default function App() {
             </a>
           )}
           <nav aria-label="Main" className="nav-links">
-            {results ? (
+            {results && view !== "landing" ? (
               <button type="button" className="nav-link" onClick={resetScan}>
                 Scan another page
               </button>
@@ -556,7 +652,7 @@ export default function App() {
         </div>
       </header>
 
-      {!results ? (
+      {!results || view === "landing" ? (
         <main id="main" tabIndex={-1}>
           <section className="hero" aria-labelledby="hero-title">
             <div className="wrap hero-grid">
@@ -684,10 +780,17 @@ export default function App() {
             <div className="page-head">
               <div>
                 <p className="eyebrow">Accessibility report</p>
-                <h1>{domain}</h1>
+                <h1 tabIndex={-1}>{domain}</h1>
                 <p className="page-meta">
                   Scanned {scannedAt.toLocaleString()} · WCAG 2.2 AA
+                  {redirectedFrom ? ` · Redirected from ${redirectedFrom}` : ""}
                 </p>
+                {httpStatus >= 400 ? (
+                  <p className="page-warn" role="note">
+                    The server answered with error {httpStatus}, so this may be an error page rather than the page you
+                    meant. Check the address.
+                  </p>
+                ) : null}
               </div>
             </div>
 
@@ -761,6 +864,9 @@ export default function App() {
                 Scan another page
               </button>
               <div className="actions-right">
+                <button type="button" className="btn btn-secondary" onClick={copyLink}>
+                  {copied ? "Link copied" : "Copy link"}
+                </button>
                 <button type="button" className="btn btn-secondary" onClick={downloadReport}>
                   Download report
                 </button>
@@ -769,6 +875,9 @@ export default function App() {
                 </button>
               </div>
             </div>
+            <p className="sr-only" aria-live="polite">
+              {copied ? "Link copied. Opening it runs a fresh scan of this page." : ""}
+            </p>
           </div>
         </main>
       ) : (
@@ -809,6 +918,33 @@ export default function App() {
               </div>
 
               <div className="card">
+                <h2 className="card-title">Reading</h2>
+                {reading.grade_level != null ? (
+                  <>
+                    <dl className="reading">
+                      <div>
+                        <dt>Reading grade</dt>
+                        <dd>{reading.grade_level}</dd>
+                      </div>
+                      <div>
+                        <dt>Words per paragraph</dt>
+                        <dd>{reading.avg_words_per_paragraph ?? "–"}</dd>
+                      </div>
+                      <div>
+                        <dt>Long words</dt>
+                        <dd>{Math.round((reading.long_word_ratio || 0) * 100)}%</dd>
+                      </div>
+                    </dl>
+                    <p className="muted-text reading-note">
+                      {readingNotes.length ? readingNotes.join(" ") : "Grade 9 or below reads comfortably for most adults."}
+                    </p>
+                  </>
+                ) : (
+                  <p className="muted-text">Not enough body text to measure the reading level.</p>
+                )}
+              </div>
+
+              <div className="card">
                 <h2 className="card-title">What a screen reader hears</h2>
                 {(results.screen_reader?.simulation || []).length ? (
                   <ol className="sr-list" tabIndex={0} aria-label="Screen reader announcements, in order">
@@ -826,7 +962,7 @@ export default function App() {
 
             <div className="issues">
               <div className="issues-head">
-                <h1>Full report: {domain}</h1>
+                <h1 tabIndex={-1}>Full report: {domain}</h1>
                 <button type="button" className="btn btn-secondary" onClick={backToSummary}>
                   Back to summary
                 </button>

@@ -4,6 +4,7 @@ import { assertPublicUrl, isPublicHost } from "./ssrf.mjs";
 import { buildReport } from "./scoring.mjs";
 
 const NAV_TIMEOUT_MS = 25_000;
+const AXE_TIMEOUT_MS = 20_000;
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 EmpathyDebugger";
 const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"];
@@ -67,6 +68,8 @@ export async function runAudit(rawUrl) {
   try {
     await page.setViewport({ width: 1280, height: 800 });
     await page.setUserAgent(USER_AGENT);
+    // Some sites forbid injected scripts with a Content-Security-Policy; axe has to run regardless.
+    await page.setBypassCSP(true);
 
     // Re-check every navigation (redirects, frames) so a public URL can't bounce to an internal one.
     await page.setRequestInterception(true);
@@ -84,14 +87,20 @@ export async function runAudit(rawUrl) {
       }
     });
 
+    let response;
     try {
-      await page.goto(url, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS });
+      response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS });
     } catch (e) {
       const timedOut = e?.name === "TimeoutError";
       throw Object.assign(new Error(timedOut ? "The page took too long to load." : "Couldn't load that page."), {
         status: timedOut ? 504 : 502,
       });
     }
+    const contentType = response?.headers()["content-type"] || "";
+    if (contentType && !/html|xml/i.test(contentType)) {
+      throw Object.assign(new Error(`That address returns a file (${contentType.split(";")[0]}), not a web page.`), { status: 422 });
+    }
+    const httpStatus = response?.status() ?? null;
     await page.waitForNetworkIdle({ idleTime: 500, timeout: 4000 }).catch(() => {});
 
     const screenshot = await page
@@ -100,7 +109,7 @@ export async function runAudit(rawUrl) {
       .catch(() => null);
 
     await page.evaluate(axe.source);
-    const axeViolations = await page.evaluate(async (tags) => {
+    const axeRun = page.evaluate(async (tags) => {
       const res = await window.axe.run(document, { runOnly: { type: "tag", values: tags }, resultTypes: ["violations"] });
       const out = res.violations.map((v) => ({
         id: v.id,
@@ -136,6 +145,17 @@ export async function runAudit(rawUrl) {
       }
       return out;
     }, AXE_TAGS);
+    axeRun.catch(() => {}); // a late failure after the timeout wins must not go unhandled
+    let axeTimer;
+    const axeViolations = await Promise.race([
+      axeRun,
+      new Promise((_, reject) => {
+        axeTimer = setTimeout(
+          () => reject(Object.assign(new Error("The page is too large to check in time."), { status: 504 })),
+          AXE_TIMEOUT_MS
+        );
+      }),
+    ]).finally(() => clearTimeout(axeTimer));
 
     const { text, paragraphWordCounts } = await page.evaluate(() => {
       const root = document.querySelector("main, [role='main'], article") || document.body;
@@ -153,6 +173,7 @@ export async function runAudit(rawUrl) {
     return buildReport({
       url,
       finalUrl: page.url(),
+      httpStatus,
       axeViolations,
       text,
       paragraphWordCounts,

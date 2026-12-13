@@ -15,7 +15,8 @@
     "start": "react-scripts start",
     "dev:api": "node scripts/dev-api.mjs",
     "build": "react-scripts build",
-    "test": "react-scripts test"
+    "test": "react-scripts test",
+    "test:api": "node --test test/*.test.mjs"
   },
   "browserslist": {
     "production": [

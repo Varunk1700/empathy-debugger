@@ -1,12 +1,8 @@
 # dependencies
 node_modules/
-venv/
-.venv/
 
-# build output / caches
+# build output
 frontend/build/
-__pycache__/
-*.pyc
 
 # local env + tooling
 .env

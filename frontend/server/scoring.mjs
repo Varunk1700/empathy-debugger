@@ -78,7 +78,7 @@ function readingIssues(r) {
 }
 
 /** Builds the API response from raw page data. */
-export function buildReport({ url, finalUrl, axeViolations, text, paragraphWordCounts, screenReader, screenshot }) {
+export function buildReport({ url, finalUrl, httpStatus = null, axeViolations, text, paragraphWordCounts, screenReader, screenshot }) {
   const violations = axeViolations
     .map((v) => ({
       id: v.id,
@@ -116,6 +116,7 @@ export function buildReport({ url, finalUrl, axeViolations, text, paragraphWordC
   return {
     url,
     final_url: finalUrl,
+    http_status: httpStatus,
     scanned_at: new Date().toISOString(),
     overall_score: overall,
     personas,
