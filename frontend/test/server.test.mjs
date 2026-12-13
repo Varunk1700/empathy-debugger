@@ -67,6 +67,7 @@ test("assertPublicUrl rejects bad input with status 400", async () => {
     await assert.rejects(assertPublicUrl(raw), (e) => e.status === 400, raw);
   }
   assert.equal(await assertPublicUrl("https://1.1.1.1/x"), "https://1.1.1.1/x");
+  await assert.rejects(assertPublicUrl("https://no-such-host.invalid/"), (e) => e.status === 400 && /couldn't be found/.test(e.message));
 });
 
 test("takeToken allows LIMIT scans per window, then asks the client to wait", () => {

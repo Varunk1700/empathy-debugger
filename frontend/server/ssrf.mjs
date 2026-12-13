@@ -30,6 +30,14 @@ export async function assertPublicUrl(raw) {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw Object.assign(new Error("Only http and https URLs are supported."), { status: 400 });
   }
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  if (!ipaddr.isValid(host)) {
+    try {
+      await lookup(host);
+    } catch {
+      throw Object.assign(new Error("That site couldn't be found."), { status: 400 });
+    }
+  }
   if (!(await isPublicHost(url.hostname))) {
     throw Object.assign(new Error("That address isn't a public website."), { status: 400 });
   }

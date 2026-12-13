@@ -91,10 +91,11 @@ export async function runAudit(rawUrl) {
     try {
       response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT_MS });
     } catch (e) {
-      const timedOut = e?.name === "TimeoutError";
-      throw Object.assign(new Error(timedOut ? "The page took too long to load." : "Couldn't load that page."), {
-        status: timedOut ? 504 : 502,
-      });
+      const msg = String(e?.message || "");
+      if (e?.name === "TimeoutError") throw Object.assign(new Error("The page took too long to load."), { status: 504 });
+      // Chrome aborts a navigation that turns into a download (a PDF, a zip).
+      if (msg.includes("ERR_ABORTED")) throw Object.assign(new Error("That address downloads a file, not a web page."), { status: 422 });
+      throw Object.assign(new Error("Couldn't load that page."), { status: 502 });
     }
     const contentType = response?.headers()["content-type"] || "";
     if (contentType && !/html|xml/i.test(contentType)) {
